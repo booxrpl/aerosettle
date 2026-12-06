@@ -19,6 +19,10 @@ import {
   POST as postPlatform,
 } from "../src/app/api/platform/route";
 import { GET as getXrpl, POST as postXrpl } from "../src/app/api/xrpl/route";
+import {
+  GET as getMoonPay,
+  POST as postMoonPay,
+} from "../src/app/api/moonpay/route";
 
 async function runAcceptanceSuite() {
   console.log("=== AEROSETTLE ACCEPTANCE & ARCHITECTURE TEST SUITE ===");
@@ -264,6 +268,42 @@ async function runAcceptanceSuite() {
   assert.strictEqual(rcvRes.status, 200);
   assert.strictEqual(rcvJson.transaction.direction, "RECEIVED");
   assert.strictEqual(rcvJson.transaction.usdEquivalent, "12500.00");
+
+  // Test MoonPay Deposit & Bank Cash Out (/api/moonpay)
+  const mpGetRes = await getMoonPay();
+  assert.strictEqual(mpGetRes.status, 200);
+
+  const mpDepRes = await postMoonPay(
+    new NextRequest("http://localhost:3070/api/moonpay", {
+      method: "POST",
+      body: JSON.stringify({
+        action: "RECORD_MOONPAY_TRANSFER",
+        flow: "DEPOSIT",
+        amountUsd: "5000.00",
+        paymentMethod: "Apple Pay",
+      }),
+    })
+  );
+  const mpDepJson = await mpDepRes.json();
+  assert.strictEqual(mpDepRes.status, 200);
+  assert.strictEqual(mpDepJson.transaction.direction, "RECEIVED");
+
+  const mpWithRes = await postMoonPay(
+    new NextRequest("http://localhost:3070/api/moonpay", {
+      method: "POST",
+      body: JSON.stringify({
+        action: "RECORD_MOONPAY_TRANSFER",
+        flow: "WITHDRAW",
+        amountUsd: "2500.00",
+        bankName: "Chase Business Checking",
+        accountLast4: "4821",
+      }),
+    })
+  );
+  const mpWithJson = await mpWithRes.json();
+  assert.strictEqual(mpWithRes.status, 200);
+  assert.strictEqual(mpWithJson.transaction.direction, "SENT");
+  assert.ok(mpWithJson.transaction.recipientName.includes("4821"));
 
   // Reset back to clean initial demo state
   await postPlatform(

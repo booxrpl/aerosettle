@@ -11,6 +11,7 @@ import {
   Copy,
   Download,
   Home,
+  Landmark,
   Plane,
   Plus,
   Receipt,
@@ -31,8 +32,9 @@ import {
   UserRecord,
 } from "@/types/aerosettle";
 import { ReceiptSheetModal } from "@/components/ReceiptSheetModal";
+import { MoonPayBankView } from "@/components/MoonPayBankView";
 
-type AppTab = "home" | "send" | "receive" | "receipts";
+type AppTab = "home" | "send" | "receive" | "bank" | "receipts";
 
 interface PlatformState {
   isDemoEnvironment: boolean;
@@ -133,6 +135,7 @@ export default function AeroSettleApp() {
     "ALL" | "SENT" | "RECEIVED"
   >("ALL");
   const [receiptSearch, setReceiptSearch] = useState("");
+  const [bankMode, setBankMode] = useState<"DEPOSIT" | "WITHDRAW">("DEPOSIT");
 
   const showToast = (type: "success" | "error", text: string) => {
     setToast({ type, text });
@@ -504,6 +507,7 @@ export default function AeroSettleApp() {
     { id: "home", label: "Home", icon: Home },
     { id: "send", label: "Send", icon: Send },
     { id: "receive", label: "Receive", icon: ArrowDownLeft },
+    { id: "bank", label: "Bank", icon: Landmark },
     { id: "receipts", label: "Receipts", icon: Receipt },
   ];
 
@@ -650,45 +654,84 @@ export default function AeroSettleApp() {
                     </p>
                   </div>
                 </div>
+
+                {/* MoonPay In & Out Pill Buttons */}
+                <div className="grid grid-cols-2 gap-2.5 mt-4">
+                  <button
+                    onClick={() => {
+                      setBankMode("DEPOSIT");
+                      setActiveTab("bank");
+                    }}
+                    className="py-2.5 px-3 rounded-2xl bg-white/15 hover:bg-white/25 text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 backdrop-blur-sm transition"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Deposit Money
+                  </button>
+                  <button
+                    onClick={() => {
+                      setBankMode("WITHDRAW");
+                      setActiveTab("bank");
+                    }}
+                    className="py-2.5 px-3 rounded-2xl bg-white text-slate-900 hover:bg-white/90 text-[13px] font-semibold flex items-center justify-center gap-1.5 shadow-sm transition"
+                  >
+                    <Landmark className="w-3.5 h-3.5 text-[#7D00FF]" />
+                    Cash Out to Bank
+                  </button>
+                </div>
               </div>
 
               {/* Zelle-Style Action Buttons */}
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-4 gap-2.5">
                 <button
                   onClick={() => {
                     setSentSuccessTx(null);
                     setActiveTab("send");
                   }}
-                  className="bg-white rounded-[24px] py-4 px-3 flex flex-col items-center gap-2 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] transition"
+                  className="bg-white rounded-[22px] py-3.5 px-2 flex flex-col items-center gap-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] transition"
                 >
-                  <div className="w-12 h-12 rounded-full bg-gradient-to-br from-violet-600 to-indigo-600 text-white flex items-center justify-center shadow-sm">
-                    <ArrowUpRight className="w-6 h-6" />
+                  <div className="w-11 h-11 rounded-full bg-gradient-to-br from-violet-600 to-indigo-600 text-white flex items-center justify-center shadow-sm">
+                    <ArrowUpRight className="w-5 h-5" />
                   </div>
-                  <span className="text-[14px] font-semibold text-slate-900">
+                  <span className="text-[12px] font-semibold text-slate-900">
                     Send
                   </span>
                 </button>
 
                 <button
                   onClick={() => setActiveTab("receive")}
-                  className="bg-white rounded-[24px] py-4 px-3 flex flex-col items-center gap-2 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] transition"
+                  className="bg-white rounded-[22px] py-3.5 px-2 flex flex-col items-center gap-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] transition"
                 >
-                  <div className="w-12 h-12 rounded-full bg-[#007AFF] text-white flex items-center justify-center shadow-sm">
-                    <ArrowDownLeft className="w-6 h-6" />
+                  <div className="w-11 h-11 rounded-full bg-[#007AFF] text-white flex items-center justify-center shadow-sm">
+                    <ArrowDownLeft className="w-5 h-5" />
                   </div>
-                  <span className="text-[14px] font-semibold text-slate-900">
+                  <span className="text-[12px] font-semibold text-slate-900">
                     Receive
                   </span>
                 </button>
 
                 <button
-                  onClick={() => setActiveTab("receipts")}
-                  className="bg-white rounded-[24px] py-4 px-3 flex flex-col items-center gap-2 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] transition"
+                  onClick={() => {
+                    setBankMode("DEPOSIT");
+                    setActiveTab("bank");
+                  }}
+                  className="bg-white rounded-[22px] py-3.5 px-2 flex flex-col items-center gap-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] transition"
                 >
-                  <div className="w-12 h-12 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-sm">
+                  <div className="w-11 h-11 rounded-full bg-[#7D00FF] text-white flex items-center justify-center shadow-sm">
+                    <Landmark className="w-5 h-5" />
+                  </div>
+                  <span className="text-[12px] font-semibold text-slate-900">
+                    MoonPay
+                  </span>
+                </button>
+
+                <button
+                  onClick={() => setActiveTab("receipts")}
+                  className="bg-white rounded-[22px] py-3.5 px-2 flex flex-col items-center gap-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] transition"
+                >
+                  <div className="w-11 h-11 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-sm">
                     <Receipt className="w-5 h-5" />
                   </div>
-                  <span className="text-[14px] font-semibold text-slate-900">
+                  <span className="text-[12px] font-semibold text-slate-900">
                     Receipts
                   </span>
                 </button>
@@ -1286,6 +1329,23 @@ export default function AeroSettleApp() {
           </div>
         )}
 
+        {/* ================= BANK / MOONPAY TAB ================= */}
+        {activeTab === "bank" && (
+          <MoonPayBankView
+            availableBalance={
+              data.treasuryAccounts?.[0]?.availableBalance ||
+              data.kpis.totalTreasuryUsd
+            }
+            initialMode={bankMode}
+            onCompleted={async (tx, msg) => {
+              await loadState();
+              setSelectedReceipt(tx);
+              showToast("success", msg);
+            }}
+            onError={(msg) => showToast("error", msg)}
+          />
+        )}
+
         {/* ================= RECEIPTS TAB ================= */}
         {activeTab === "receipts" && (
           <div className="max-w-4xl mx-auto space-y-4">
@@ -1426,7 +1486,7 @@ export default function AeroSettleApp() {
       {/* Mobile / iPhone Frosted Bottom Tab Bar (hidden on iPad/Desktop) */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 bg-white/85 backdrop-blur-xl border-t border-black/[0.06] px-4 pt-2 pb-5 grid grid-cols-4 gap-1 z-30"
+        className="md:hidden fixed bottom-0 inset-x-0 bg-white/85 backdrop-blur-xl border-t border-black/[0.06] px-2 pt-2 pb-5 grid grid-cols-5 gap-1 z-30"
       >
         {navItems.map((item) => {
           const Icon = item.icon;
