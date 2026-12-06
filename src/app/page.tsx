@@ -92,7 +92,7 @@ const AVATAR_COLORS = [
   "bg-indigo-100 text-indigo-700",
 ];
 
-export default function AeroSettleMobileApp() {
+export default function AeroSettleApp() {
   const [data, setData] = useState<PlatformState | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<AppTab>("home");
@@ -114,7 +114,7 @@ export default function AeroSettleMobileApp() {
   const [sentSuccessTx, setSentSuccessTx] =
     useState<TransactionLedgerRecord | null>(null);
 
-  // Add Contact quick sheet
+  // Add Contact quick panel
   const [showAddContact, setShowAddContact] = useState(false);
   const [newContactName, setNewContactName] = useState("");
   const [newContactAirport, setNewContactAirport] = useState("");
@@ -266,7 +266,6 @@ export default function AeroSettleMobileApp() {
         throw new Error(json.error || "Payment failed");
       }
 
-      await loadState();
       const refreshed = await fetch("/api/platform", { cache: "no-store" });
       const freshJson: PlatformState = await refreshed.json();
       setData(freshJson);
@@ -344,7 +343,7 @@ export default function AeroSettleMobileApp() {
           action: "APPROVE_OR_REJECT_PAYMENT",
           paymentId,
           decision: "APPROVED",
-          comment: "Approved via AeroSettle Mobile.",
+          comment: "Approved via AeroSettle.",
         }),
       });
       const json = await res.json();
@@ -482,18 +481,14 @@ export default function AeroSettleMobileApp() {
 
   if (loading || !data) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#e5e5ea]">
-        <div className="w-full sm:w-[420px] h-screen sm:h-[820px] bg-[#F2F2F7] sm:rounded-[44px] sm:border-[8px] sm:border-[#1c1c1e] flex flex-col items-center justify-center p-8 shadow-2xl">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-violet-600 to-[#007AFF] flex items-center justify-center shadow-lg mb-4 animate-pulse">
-            <Plane className="w-7 h-7 text-white" />
-          </div>
-          <p className="text-[17px] font-semibold text-slate-900">
-            AeroSettle
-          </p>
-          <p className="text-[13px] text-slate-500 mt-1">
-            Loading your aviation wallet...
-          </p>
+      <div className="min-h-screen bg-[#F2F2F7] flex flex-col items-center justify-center p-8">
+        <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-violet-600 to-[#007AFF] flex items-center justify-center shadow-lg mb-4 animate-pulse">
+          <Plane className="w-7 h-7 text-white" />
         </div>
+        <p className="text-[18px] font-bold text-slate-900">AeroSettle</p>
+        <p className="text-[13px] text-slate-500 mt-1">
+          Loading aviation payments & receipts...
+        </p>
       </div>
     );
   }
@@ -501,115 +496,155 @@ export default function AeroSettleMobileApp() {
   const primaryWalletAddr =
     data.wallets?.[0]?.classicAddress || "rAtlasGlobalTreasury9921XRPkL8mN2";
 
-  return (
-    <div className="min-h-screen w-full flex items-center justify-center sm:py-6 sm:px-4 bg-gradient-to-b from-[#e5e5ea] to-[#d1d1d6]">
-      {/* iPhone App Shell */}
-      <div className="relative w-full sm:max-w-[430px] min-h-screen sm:min-h-[820px] sm:max-h-[880px] bg-[#F2F2F7] sm:rounded-[46px] sm:border-[9px] sm:border-[#1c1c1e] sm:shadow-[0_30px_80px_-15px_rgba(0,0,0,0.35)] flex flex-col overflow-hidden">
-        {/* Desktop iPhone Dynamic Island & Status Bar */}
-        <div className="hidden sm:flex items-center justify-between px-7 pt-3 pb-1 bg-[#F2F2F7]/90 backdrop-blur-xl z-20 shrink-0">
-          <span className="text-[13px] font-semibold tracking-tight text-slate-900">
-            9:41
-          </span>
-          <div className="w-28 h-7 rounded-full bg-black flex items-center justify-center gap-1.5 px-3">
-            <span className="w-2 h-2 rounded-full bg-emerald-400" />
-            <span className="text-[10px] font-medium text-white/90 tracking-tight">
-              AeroSettle
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-800">
-            <span>5G</span>
-            <div className="w-5 h-2.5 rounded-[3px] border border-slate-800 p-[1px] flex items-center">
-              <div className="w-full h-full bg-slate-900 rounded-[1px]" />
-            </div>
-          </div>
-        </div>
+  const navItems: Array<{
+    id: AppTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  }> = [
+    { id: "home", label: "Home", icon: Home },
+    { id: "send", label: "Send", icon: Send },
+    { id: "receive", label: "Receive", icon: ArrowDownLeft },
+    { id: "receipts", label: "Receipts", icon: Receipt },
+  ];
 
-        {/* Sticky Frosted Header */}
-        <header className="px-5 pt-3 pb-3 bg-[#F2F2F7]/85 backdrop-blur-xl border-b border-black/[0.04] flex items-center justify-between z-10 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-violet-600 via-indigo-600 to-[#007AFF] flex items-center justify-center shadow-sm">
-              <Plane className="w-4 h-4 text-white" />
+  return (
+    <div className="min-h-screen bg-[#F2F2F7] text-slate-900 flex flex-col">
+      {/* Frosted iOS-Style Website Header */}
+      <header className="sticky top-0 z-30 bg-white/80 backdrop-blur-xl border-b border-black/[0.06]">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+          {/* Brand */}
+          <button
+            onClick={() => setActiveTab("home")}
+            className="flex items-center gap-3 text-left"
+          >
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-violet-600 via-indigo-600 to-[#007AFF] flex items-center justify-center shadow-sm">
+              <Plane className="w-5 h-5 text-white" />
             </div>
             <div>
-              <div className="flex items-center gap-1.5">
-                <h1 className="text-[18px] font-bold tracking-tight text-slate-900">
-                  {activeTab === "home" && "AeroSettle"}
-                  {activeTab === "send" && "Send Money"}
-                  {activeTab === "receive" && "Receive & Record"}
-                  {activeTab === "receipts" && "All Receipts"}
-                </h1>
-                <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded-full bg-emerald-100 text-emerald-700">
+              <div className="flex items-center gap-2">
+                <span className="text-[18px] font-bold tracking-tight text-slate-900">
+                  AeroSettle
+                </span>
+                <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-emerald-100 text-emerald-700">
                   Demo
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 font-medium">
+              <p className="text-[11px] text-slate-500 font-medium hidden sm:block">
                 {data.company.tradingName.replace(" (DEMO DATA)", "")} •{" "}
                 {data.company.primaryHubAirport}
               </p>
             </div>
-          </div>
-
-          <button
-            onClick={handleResetDemo}
-            disabled={submitting}
-            title="Reset demo records"
-            className="w-8 h-8 rounded-full bg-white shadow-sm border border-black/5 flex items-center justify-center text-slate-600 hover:text-slate-900 active:scale-95 transition"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${submitting ? "animate-spin" : ""}`} />
           </button>
-        </header>
 
-        {/* Floating iOS Toast */}
-        {toast && (
-          <div className="absolute top-16 left-4 right-4 z-40 pointer-events-none flex justify-center">
-            <div
-              className={`px-4 py-2.5 rounded-full shadow-lg text-[13px] font-semibold flex items-center gap-2 backdrop-blur-xl ${
-                toast.type === "success"
-                  ? "bg-slate-900/90 text-white"
-                  : "bg-rose-600/95 text-white"
-              }`}
+          {/* Desktop & iPad Segmented Pill Navigation */}
+          <nav
+            aria-label="Primary"
+            className="hidden md:flex items-center gap-1 p-1 rounded-full bg-[#F2F2F7] border border-black/[0.05]"
+          >
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => {
+                    if (item.id === "send") setSentSuccessTx(null);
+                    setActiveTab(item.id);
+                  }}
+                  className={`px-4 py-1.5 rounded-full text-[13px] font-semibold flex items-center gap-1.5 transition ${
+                    active
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Icon
+                    className={`w-3.5 h-3.5 ${active ? "text-violet-600" : ""}`}
+                  />
+                  <span>{item.label}</span>
+                  {item.id === "receipts" && (
+                    <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-[#007AFF]/10 text-[#007AFF] text-[11px] font-bold">
+                      {data.transactions.length}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right Actions */}
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleResetDemo}
+              disabled={submitting}
+              className="px-3 py-1.5 rounded-full bg-[#F2F2F7] hover:bg-slate-200/80 text-slate-700 text-[12px] font-semibold flex items-center gap-1.5 active:scale-95 transition"
+              title="Reset demo records"
             >
-              {toast.type === "success" ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-              ) : (
-                <X className="w-4 h-4 text-white shrink-0" />
-              )}
-              <span>{toast.text}</span>
-            </div>
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${submitting ? "animate-spin" : ""}`}
+              />
+              <span className="hidden sm:inline">Reset Demo</span>
+            </button>
           </div>
-        )}
+        </div>
+      </header>
 
-        {/* Scrollable Content Area */}
-        <main className="flex-1 overflow-y-auto px-4 pt-4 pb-28 space-y-5 no-scrollbar">
-          {/* ================= HOME TAB ================= */}
-          {activeTab === "home" && (
-            <>
+      {/* Floating Toast */}
+      {toast && (
+        <div className="fixed top-20 inset-x-0 z-50 pointer-events-none flex justify-center px-4">
+          <div
+            className={`px-4 py-2.5 rounded-full shadow-lg text-[13px] font-semibold flex items-center gap-2 backdrop-blur-xl ${
+              toast.type === "success"
+                ? "bg-slate-900/95 text-white"
+                : "bg-rose-600/95 text-white"
+            }`}
+          >
+            {toast.type === "success" ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            ) : (
+              <X className="w-4 h-4 text-white shrink-0" />
+            )}
+            <span>{toast.text}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Main Responsive Content Container (iPhone -> iPad -> Desktop) */}
+      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-28 md:pb-12">
+        {/* ================= HOME TAB ================= */}
+        {activeTab === "home" && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left Column: Balance Card, Zelle Action Circles & Quick Contacts */}
+            <div className="lg:col-span-5 space-y-5">
               {/* Apple Wallet Style Balance Card */}
-              <div className="rounded-[26px] p-5 text-white bg-gradient-to-br from-[#0f172a] via-[#2e1065] to-[#4c1d95] shadow-lg relative overflow-hidden">
-                <div className="absolute -right-8 -top-8 w-36 h-36 rounded-full bg-white/10 blur-2xl pointer-events-none" />
+              <div className="rounded-[28px] p-6 text-white bg-gradient-to-br from-[#0f172a] via-[#2e1065] to-[#5b21b6] shadow-[0_14px_34px_-10px_rgba(76,29,149,0.45)] relative overflow-hidden">
+                <div className="absolute -right-10 -top-10 w-44 h-44 rounded-full bg-white/10 blur-2xl pointer-events-none" />
                 <div className="flex items-center justify-between">
-                  <span className="text-[12px] font-medium text-white/75 flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                  <span className="text-[12px] font-medium text-white/80 flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
                     Aviation Operating Balance
                   </span>
-                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white/15 text-white">
+                  <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-white/15 text-white">
                     Instant XRPL
                   </span>
                 </div>
 
-                <p className="text-[34px] font-bold tracking-tight tabular-nums mt-2">
-                  ${formatUsd(data.treasuryAccounts?.[0]?.availableBalance || data.kpis.totalTreasuryUsd)}
+                <p className="text-[36px] sm:text-[40px] font-bold tracking-tight tabular-nums mt-2.5">
+                  $
+                  {formatUsd(
+                    data.treasuryAccounts?.[0]?.availableBalance ||
+                      data.kpis.totalTreasuryUsd
+                  )}
                 </p>
 
-                <div className="grid grid-cols-2 gap-2.5 mt-4 pt-3.5 border-t border-white/15 text-[12px]">
+                <div className="grid grid-cols-2 gap-3 mt-5 pt-4 border-t border-white/15 text-[13px]">
                   <div>
-                    <p className="text-white/65">Received</p>
+                    <p className="text-white/65 text-[12px]">Total Received</p>
                     <p className="font-semibold text-emerald-300 tabular-nums mt-0.5">
                       +${formatUsd(data.kpis.totalPaymentsReceivedUsd)}
                     </p>
                   </div>
                   <div>
-                    <p className="text-white/65">Sent</p>
+                    <p className="text-white/65 text-[12px]">Total Sent</p>
                     <p className="font-semibold text-white tabular-nums mt-0.5">
                       ${formatUsd(data.kpis.totalPaymentsSentUsd)}
                     </p>
@@ -617,51 +652,51 @@ export default function AeroSettleMobileApp() {
                 </div>
               </div>
 
-              {/* Zelle-Style Big Quick Actions */}
+              {/* Zelle-Style Action Buttons */}
               <div className="grid grid-cols-3 gap-3">
                 <button
                   onClick={() => {
                     setSentSuccessTx(null);
                     setActiveTab("send");
                   }}
-                  className="bg-white rounded-[22px] py-4 px-2 flex flex-col items-center gap-2 shadow-sm border border-black/[0.04] active:scale-[0.97] transition"
+                  className="bg-white rounded-[24px] py-4 px-3 flex flex-col items-center gap-2 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] transition"
                 >
                   <div className="w-12 h-12 rounded-full bg-gradient-to-br from-violet-600 to-indigo-600 text-white flex items-center justify-center shadow-sm">
                     <ArrowUpRight className="w-6 h-6" />
                   </div>
-                  <span className="text-[13px] font-semibold text-slate-900">
+                  <span className="text-[14px] font-semibold text-slate-900">
                     Send
                   </span>
                 </button>
 
                 <button
                   onClick={() => setActiveTab("receive")}
-                  className="bg-white rounded-[22px] py-4 px-2 flex flex-col items-center gap-2 shadow-sm border border-black/[0.04] active:scale-[0.97] transition"
+                  className="bg-white rounded-[24px] py-4 px-3 flex flex-col items-center gap-2 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] transition"
                 >
                   <div className="w-12 h-12 rounded-full bg-[#007AFF] text-white flex items-center justify-center shadow-sm">
                     <ArrowDownLeft className="w-6 h-6" />
                   </div>
-                  <span className="text-[13px] font-semibold text-slate-900">
+                  <span className="text-[14px] font-semibold text-slate-900">
                     Receive
                   </span>
                 </button>
 
                 <button
                   onClick={() => setActiveTab("receipts")}
-                  className="bg-white rounded-[22px] py-4 px-2 flex flex-col items-center gap-2 shadow-sm border border-black/[0.04] active:scale-[0.97] transition"
+                  className="bg-white rounded-[24px] py-4 px-3 flex flex-col items-center gap-2 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] transition"
                 >
                   <div className="w-12 h-12 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-sm">
                     <Receipt className="w-5 h-5" />
                   </div>
-                  <span className="text-[13px] font-semibold text-slate-900">
+                  <span className="text-[14px] font-semibold text-slate-900">
                     Receipts
                   </span>
                 </button>
               </div>
 
-              {/* Quick Send Contacts Carousel */}
-              <div>
-                <div className="flex items-center justify-between px-1 mb-2.5">
+              {/* Quick Send Contacts */}
+              <div className="bg-white rounded-[24px] p-4 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04]">
+                <div className="flex items-center justify-between mb-3 px-1">
                   <h2 className="text-[15px] font-bold text-slate-900">
                     Quick Send
                   </h2>
@@ -670,30 +705,30 @@ export default function AeroSettleMobileApp() {
                       setShowAddContact(true);
                       setActiveTab("send");
                     }}
-                    className="text-[13px] font-semibold text-[#007AFF] flex items-center gap-0.5"
+                    className="text-[13px] font-semibold text-[#007AFF] hover:underline flex items-center gap-0.5"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Add Partner
                   </button>
                 </div>
 
-                <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+                <div className="flex lg:grid lg:grid-cols-3 gap-3 overflow-x-auto lg:overflow-visible no-scrollbar pb-1">
                   {data.beneficiaries
                     .filter((b) => b.sanctionsStatus === "CLEARED")
                     .map((ben, idx) => (
                       <button
                         key={ben.id}
                         onClick={() => handleQuickSendTo(ben.id)}
-                        className="shrink-0 w-[76px] flex flex-col items-center gap-1.5 group active:scale-95 transition"
+                        className="shrink-0 w-[76px] lg:w-full py-2 px-1 rounded-2xl hover:bg-[#F2F2F7] flex flex-col items-center gap-1.5 active:scale-95 transition"
                       >
                         <div
-                          className={`w-14 h-14 rounded-full flex items-center justify-center font-bold text-[15px] shadow-sm border border-black/5 ${
+                          className={`w-12 h-12 rounded-full flex items-center justify-center font-bold text-[14px] shadow-sm border border-black/5 ${
                             AVATAR_COLORS[idx % AVATAR_COLORS.length]
                           }`}
                         >
                           {getInitials(ben.tradingName)}
                         </div>
-                        <span className="text-[11px] font-semibold text-slate-800 truncate w-full text-center">
+                        <span className="text-[12px] font-semibold text-slate-800 truncate w-full text-center">
                           {ben.tradingName.split(" ")[0]}
                         </span>
                         <span className="text-[10px] font-medium text-slate-400 -mt-1">
@@ -703,36 +738,39 @@ export default function AeroSettleMobileApp() {
                     ))}
                 </div>
               </div>
+            </div>
 
-              {/* Pending Approval Alert (If Any) */}
+            {/* Right Column: Pending Approval + Recent Receipts */}
+            <div className="lg:col-span-7 space-y-5">
               {pendingPayments.length > 0 && (
-                <div className="bg-white rounded-[22px] p-4 shadow-sm border border-amber-200/80 space-y-3">
+                <div className="bg-white rounded-[24px] p-5 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-amber-200 space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 text-[12px] font-bold text-amber-700">
-                      <Clock className="w-3.5 h-3.5" />
+                    <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-amber-700">
+                      <Clock className="w-4 h-4" />
                       Waiting for Your Approval
                     </span>
-                    <span className="text-[11px] font-semibold text-slate-400">
+                    <span className="text-[12px] font-semibold text-slate-400">
                       {pendingPayments.length} pending
                     </span>
                   </div>
                   {pendingPayments.map((p) => (
                     <div
                       key={p.id}
-                      className="flex items-center justify-between gap-3 pt-1"
+                      className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 pt-1"
                     >
                       <div className="min-w-0">
-                        <p className="text-[14px] font-semibold text-slate-900 truncate">
+                        <p className="text-[15px] font-semibold text-slate-900 truncate">
                           {p.beneficiaryName}
                         </p>
-                        <p className="text-[12px] text-slate-500">
-                          ${formatUsd(p.usdEquivalent)} • {p.airportIcao}
+                        <p className="text-[13px] text-slate-500">
+                          ${formatUsd(p.usdEquivalent)} • {p.airportIcao} •{" "}
+                          {p.memoText || "Aviation settlement"}
                         </p>
                       </div>
                       <button
                         onClick={() => handleApprovePending(p.id)}
                         disabled={submitting}
-                        className="shrink-0 px-3.5 py-2 rounded-full bg-violet-600 hover:bg-violet-700 text-white text-[12px] font-semibold active:scale-95 transition"
+                        className="shrink-0 px-4 py-2.5 rounded-full bg-violet-600 hover:bg-violet-700 text-white text-[13px] font-semibold shadow-sm active:scale-95 transition"
                       >
                         Approve & Pay
                       </button>
@@ -741,33 +779,38 @@ export default function AeroSettleMobileApp() {
                 </div>
               )}
 
-              {/* Recent Receipts List */}
-              <div>
-                <div className="flex items-center justify-between px-1 mb-2.5">
-                  <h2 className="text-[15px] font-bold text-slate-900">
-                    Recent Receipts
-                  </h2>
+              {/* Recent Receipts Card */}
+              <div className="bg-white rounded-[26px] shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] overflow-hidden">
+                <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                  <div>
+                    <h2 className="text-[16px] font-bold text-slate-900">
+                      Recent Receipts
+                    </h2>
+                    <p className="text-[12px] text-slate-500">
+                      Tap any transaction to view, print, or save its receipt
+                    </p>
+                  </div>
                   <button
                     onClick={() => setActiveTab("receipts")}
-                    className="text-[13px] font-semibold text-[#007AFF] flex items-center gap-0.5"
+                    className="text-[13px] font-semibold text-[#007AFF] hover:underline flex items-center gap-0.5 shrink-0"
                   >
                     See All ({data.transactions.length})
-                    <ChevronRight className="w-3.5 h-3.5" />
+                    <ChevronRight className="w-4 h-4" />
                   </button>
                 </div>
 
-                <div className="bg-white rounded-[24px] overflow-hidden shadow-sm border border-black/[0.04] divide-y divide-slate-100">
-                  {data.transactions.slice(0, 5).map((tx) => {
+                <div className="divide-y divide-slate-100">
+                  {data.transactions.slice(0, 6).map((tx) => {
                     const isRec = tx.direction === "RECEIVED";
                     return (
                       <button
                         key={tx.id}
                         onClick={() => setSelectedReceipt(tx)}
-                        className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+                        className="w-full px-5 py-4 flex items-center justify-between gap-4 hover:bg-slate-50/90 active:bg-slate-100 transition text-left"
                       >
-                        <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex items-center gap-3.5 min-w-0">
                           <div
-                            className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+                            className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 ${
                               isRec
                                 ? "bg-emerald-100 text-emerald-600"
                                 : "bg-violet-100 text-violet-700"
@@ -780,25 +823,26 @@ export default function AeroSettleMobileApp() {
                             )}
                           </div>
                           <div className="min-w-0">
-                            <p className="text-[14px] font-semibold text-slate-900 truncate">
+                            <p className="text-[15px] font-semibold text-slate-900 truncate">
                               {isRec ? tx.senderName : tx.recipientName}
                             </p>
                             <p className="text-[12px] text-slate-500 truncate">
                               {isRec ? "Received" : "Sent"} • {tx.airportIcao} •{" "}
                               {formatShortDate(tx.settledAt || tx.createdAt)}
+                              {tx.memoText ? ` • ${tx.memoText}` : ""}
                             </p>
                           </div>
                         </div>
                         <div className="text-right shrink-0">
                           <p
-                            className={`text-[14px] font-bold tabular-nums ${
+                            className={`text-[15px] font-bold tabular-nums ${
                               isRec ? "text-emerald-600" : "text-slate-900"
                             }`}
                           >
                             {isRec ? "+" : "-"}${formatUsd(tx.usdEquivalent)}
                           </p>
-                          <p className="text-[11px] text-slate-400">
-                            Receipt
+                          <p className="text-[11px] font-medium text-[#007AFF]">
+                            View Receipt
                           </p>
                         </div>
                       </button>
@@ -806,180 +850,183 @@ export default function AeroSettleMobileApp() {
                   })}
                 </div>
               </div>
-            </>
-          )}
+            </div>
+          </div>
+        )}
 
-          {/* ================= SEND TAB (ZELLE FLOW) ================= */}
-          {activeTab === "send" && (
-            <>
-              {sentSuccessTx ? (
-                <div className="bg-white rounded-[28px] p-6 text-center shadow-sm border border-black/[0.04] space-y-4">
-                  <div className="w-16 h-16 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center">
-                    <CheckCircle2 className="w-9 h-9" />
-                  </div>
-                  <div>
-                    <h2 className="text-[22px] font-bold text-slate-900">
-                      Money Sent!
-                    </h2>
-                    <p className="text-[14px] text-slate-500 mt-1">
-                      ${formatUsd(sentSuccessTx.usdEquivalent)} sent to{" "}
-                      <span className="font-semibold text-slate-800">
-                        {sentSuccessTx.recipientName}
-                      </span>
-                    </p>
-                    <p className="text-[12px] font-mono text-slate-400 mt-2">
-                      Receipt #{sentSuccessTx.transactionReference}
-                    </p>
-                  </div>
-
-                  <div className="space-y-2.5 pt-2">
-                    <button
-                      onClick={() => setSelectedReceipt(sentSuccessTx)}
-                      className="w-full py-3.5 rounded-2xl bg-[#007AFF] hover:bg-[#0066d6] text-white font-semibold text-[15px] active:scale-[0.98] transition"
-                    >
-                      View & Save Receipt
-                    </button>
-                    <button
-                      onClick={() => setSentSuccessTx(null)}
-                      className="w-full py-3.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-[15px] active:scale-[0.98] transition"
-                    >
-                      Send Another Payment
-                    </button>
-                  </div>
+        {/* ================= SEND TAB (ZELLE FLOW) ================= */}
+        {activeTab === "send" && (
+          <div className="max-w-4xl mx-auto">
+            {sentSuccessTx ? (
+              <div className="max-w-md mx-auto bg-white rounded-[28px] p-8 text-center shadow-[0_4px_20px_rgba(0,0,0,0.05)] border border-black/[0.04] space-y-5">
+                <div className="w-16 h-16 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center">
+                  <CheckCircle2 className="w-9 h-9" />
                 </div>
-              ) : (
-                <form onSubmit={handleSendPayment} className="space-y-4">
-                  {/* Recipient Picker Card */}
-                  <div className="bg-white rounded-[24px] p-4 shadow-sm border border-black/[0.04] space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[13px] font-bold text-slate-900">
-                        1. Who are you paying?
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowAddContact((v) => !v)}
-                        className="text-[12px] font-semibold text-[#007AFF] flex items-center gap-0.5"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        {showAddContact ? "Cancel" : "New Contact"}
-                      </button>
-                    </div>
+                <div>
+                  <h2 className="text-[24px] font-bold text-slate-900">
+                    Money Sent!
+                  </h2>
+                  <p className="text-[15px] text-slate-500 mt-1">
+                    ${formatUsd(sentSuccessTx.usdEquivalent)} sent to{" "}
+                    <span className="font-semibold text-slate-900">
+                      {sentSuccessTx.recipientName}
+                    </span>
+                  </p>
+                  <p className="text-[12px] font-mono text-slate-400 mt-2">
+                    Receipt #{sentSuccessTx.transactionReference}
+                  </p>
+                </div>
 
-                    {showAddContact ? (
-                      <div className="p-3 rounded-2xl bg-[#F2F2F7] space-y-2.5">
+                <div className="space-y-2.5 pt-2">
+                  <button
+                    onClick={() => setSelectedReceipt(sentSuccessTx)}
+                    className="w-full py-3.5 rounded-2xl bg-[#007AFF] hover:bg-[#0066d6] text-white font-semibold text-[15px] active:scale-[0.98] transition"
+                  >
+                    View & Save Receipt
+                  </button>
+                  <button
+                    onClick={() => setSentSuccessTx(null)}
+                    className="w-full py-3.5 rounded-2xl bg-[#F2F2F7] hover:bg-slate-200 text-slate-800 font-semibold text-[15px] active:scale-[0.98] transition"
+                  >
+                    Send Another Payment
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form
+                onSubmit={handleSendPayment}
+                className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start"
+              >
+                {/* Step 1: Recipient Picker */}
+                <div className="md:col-span-6 bg-white rounded-[26px] p-5 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[15px] font-bold text-slate-900">
+                      1. Who are you paying?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddContact((v) => !v)}
+                      className="text-[13px] font-semibold text-[#007AFF] hover:underline flex items-center gap-0.5"
+                    >
+                      <Plus className="w-4 h-4" />
+                      {showAddContact ? "Cancel" : "New Contact"}
+                    </button>
+                  </div>
+
+                  {showAddContact ? (
+                    <div className="p-4 rounded-2xl bg-[#F2F2F7] space-y-3">
+                      <input
+                        type="text"
+                        placeholder="Company or Partner Name"
+                        value={newContactName}
+                        onChange={(e) => setNewContactName(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-white text-[14px] outline-none border border-black/5"
+                      />
+                      <div className="grid grid-cols-2 gap-2">
                         <input
                           type="text"
-                          placeholder="Company or Partner Name"
-                          value={newContactName}
-                          onChange={(e) => setNewContactName(e.target.value)}
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-white text-[14px] outline-none border border-black/5"
+                          placeholder="Airport (e.g. KLAX)"
+                          value={newContactAirport}
+                          onChange={(e) => setNewContactAirport(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-white text-[14px] uppercase outline-none border border-black/5"
                         />
-                        <div className="grid grid-cols-2 gap-2">
-                          <input
-                            type="text"
-                            placeholder="Airport (e.g. KLAX)"
-                            value={newContactAirport}
-                            onChange={(e) =>
-                              setNewContactAirport(e.target.value)
-                            }
-                            className="w-full px-3.5 py-2.5 rounded-xl bg-white text-[14px] uppercase outline-none border border-black/5"
-                          />
-                          <select
-                            value={newContactCurrency}
-                            onChange={(e) =>
-                              setNewContactCurrency(e.target.value)
-                            }
-                            className="w-full px-3 py-2.5 rounded-xl bg-white text-[14px] outline-none border border-black/5"
-                          >
-                            <option value="USD">USD ($)</option>
-                            <option value="EUR">EUR (€)</option>
-                            <option value="GBP">GBP (£)</option>
-                            <option value="AED">AED</option>
-                            <option value="SGD">SGD</option>
-                            <option value="BRL">BRL</option>
-                          </select>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleAddContact}
-                          disabled={submitting}
-                          className="w-full py-2.5 rounded-xl bg-[#007AFF] text-white font-semibold text-[13px]"
+                        <select
+                          value={newContactCurrency}
+                          onChange={(e) =>
+                            setNewContactCurrency(e.target.value)
+                          }
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-white text-[14px] outline-none border border-black/5"
                         >
-                          Save Aviation Contact
-                        </button>
+                          <option value="USD">USD ($)</option>
+                          <option value="EUR">EUR (€)</option>
+                          <option value="GBP">GBP (£)</option>
+                          <option value="AED">AED</option>
+                          <option value="SGD">SGD</option>
+                          <option value="BRL">BRL</option>
+                        </select>
                       </div>
-                    ) : (
-                      <>
-                        <div className="relative">
-                          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="text"
-                            placeholder="Search airline, fuel, airport..."
-                            value={sendSearch}
-                            onChange={(e) => setSendSearch(e.target.value)}
-                            className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-[#F2F2F7] text-[14px] outline-none placeholder:text-slate-400"
-                          />
-                        </div>
+                      <button
+                        type="button"
+                        onClick={handleAddContact}
+                        disabled={submitting}
+                        className="w-full py-2.5 rounded-xl bg-[#007AFF] hover:bg-[#0066d6] text-white font-semibold text-[14px] transition"
+                      >
+                        Save Aviation Contact
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="relative">
+                        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          placeholder="Search airline, fuel, airport..."
+                          value={sendSearch}
+                          onChange={(e) => setSendSearch(e.target.value)}
+                          className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#F2F2F7] text-[14px] outline-none placeholder:text-slate-400"
+                        />
+                      </div>
 
-                        <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 -mx-1 px-1">
-                          {filteredContacts.map((b, idx) => {
-                            const isSelected = b.id === selectedRecipientId;
-                            const isCleared = b.sanctionsStatus === "CLEARED";
-                            return (
-                              <button
-                                key={b.id}
-                                type="button"
-                                disabled={!isCleared}
-                                onClick={() => setSelectedRecipientId(b.id)}
-                                className={`w-full py-2.5 px-2 rounded-xl flex items-center justify-between gap-3 text-left transition ${
-                                  isSelected
-                                    ? "bg-violet-50"
-                                    : "hover:bg-slate-50"
-                                } ${!isCleared ? "opacity-50" : ""}`}
-                              >
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <div
-                                    className={`w-9 h-9 rounded-full flex items-center justify-center text-[12px] font-bold shrink-0 ${
-                                      AVATAR_COLORS[idx % AVATAR_COLORS.length]
-                                    }`}
-                                  >
-                                    {getInitials(b.tradingName)}
-                                  </div>
-                                  <div className="min-w-0">
-                                    <p className="text-[13px] font-semibold text-slate-900 truncate">
-                                      {b.tradingName}
-                                    </p>
-                                    <p className="text-[11px] text-slate-500">
-                                      {b.airportIcao} • {b.city} •{" "}
-                                      {b.defaultCurrency}
-                                    </p>
-                                  </div>
+                      <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 -mx-1 px-1">
+                        {filteredContacts.map((b, idx) => {
+                          const isSelected = b.id === selectedRecipientId;
+                          const isCleared = b.sanctionsStatus === "CLEARED";
+                          return (
+                            <button
+                              key={b.id}
+                              type="button"
+                              disabled={!isCleared}
+                              onClick={() => setSelectedRecipientId(b.id)}
+                              className={`w-full py-3 px-2.5 rounded-xl flex items-center justify-between gap-3 text-left transition ${
+                                isSelected
+                                  ? "bg-violet-50"
+                                  : "hover:bg-slate-50"
+                              } ${!isCleared ? "opacity-50" : ""}`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div
+                                  className={`w-10 h-10 rounded-full flex items-center justify-center text-[13px] font-bold shrink-0 ${
+                                    AVATAR_COLORS[idx % AVATAR_COLORS.length]
+                                  }`}
+                                >
+                                  {getInitials(b.tradingName)}
                                 </div>
-                                {isSelected ? (
-                                  <div className="w-6 h-6 rounded-full bg-violet-600 text-white flex items-center justify-center shrink-0">
-                                    <Check className="w-3.5 h-3.5" />
-                                  </div>
-                                ) : !isCleared ? (
-                                  <span className="text-[10px] font-semibold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
-                                    Review
-                                  </span>
-                                ) : null}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </>
-                    )}
-                  </div>
+                                <div className="min-w-0">
+                                  <p className="text-[14px] font-semibold text-slate-900 truncate">
+                                    {b.tradingName}
+                                  </p>
+                                  <p className="text-[12px] text-slate-500">
+                                    {b.airportIcao} • {b.city} •{" "}
+                                    {b.defaultCurrency}
+                                  </p>
+                                </div>
+                              </div>
+                              {isSelected ? (
+                                <div className="w-6 h-6 rounded-full bg-violet-600 text-white flex items-center justify-center shrink-0">
+                                  <Check className="w-3.5 h-3.5" />
+                                </div>
+                              ) : !isCleared ? (
+                                <span className="text-[11px] font-semibold text-amber-700 bg-amber-100 px-2.5 py-0.5 rounded-full">
+                                  Review
+                                </span>
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
 
-                  {/* Amount Input Card */}
-                  <div className="bg-white rounded-[24px] p-5 shadow-sm border border-black/[0.04] text-center space-y-3">
-                    <span className="text-[13px] font-bold text-slate-900 block text-left">
+                {/* Step 2 & 3: Amount, Note, Speed, Send */}
+                <div className="md:col-span-6 space-y-4">
+                  <div className="bg-white rounded-[26px] p-6 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] text-center space-y-4">
+                    <span className="text-[15px] font-bold text-slate-900 block text-left">
                       2. How much? (USD)
                     </span>
 
                     <div className="flex items-center justify-center gap-1 py-1">
-                      <span className="text-[32px] font-bold text-slate-400">
+                      <span className="text-[34px] font-bold text-slate-400">
                         $
                       </span>
                       <input
@@ -988,15 +1035,14 @@ export default function AeroSettleMobileApp() {
                         min="1"
                         value={sendAmount}
                         onChange={(e) => setSendAmount(e.target.value)}
-                        className="w-48 text-center text-[42px] font-bold tracking-tight text-slate-900 outline-none tabular-nums bg-transparent"
+                        className="w-52 text-center text-[44px] font-bold tracking-tight text-slate-900 outline-none tabular-nums bg-transparent"
                         placeholder="0.00"
                       />
                     </div>
 
                     {selectedRecipient && estimatedConverted && (
-                      <p className="text-[13px] font-medium text-violet-700 bg-violet-50 py-1.5 px-3 rounded-full inline-block">
-                        They receive{" "}
-                        {selectedRecipient.defaultCurrency}{" "}
+                      <p className="text-[13px] font-medium text-violet-700 bg-violet-50 py-1.5 px-3.5 rounded-full inline-block">
+                        They receive {selectedRecipient.defaultCurrency}{" "}
                         {estimatedConverted}
                       </p>
                     )}
@@ -1007,7 +1053,7 @@ export default function AeroSettleMobileApp() {
                           key={preset}
                           type="button"
                           onClick={() => setSendAmount(preset)}
-                          className={`px-3 py-1.5 rounded-full text-[12px] font-semibold transition ${
+                          className={`px-3.5 py-1.5 rounded-full text-[13px] font-semibold transition ${
                             sendAmount === preset
                               ? "bg-slate-900 text-white"
                               : "bg-[#F2F2F7] text-slate-700 hover:bg-slate-200"
@@ -1019,9 +1065,8 @@ export default function AeroSettleMobileApp() {
                     </div>
                   </div>
 
-                  {/* Note & Speed */}
-                  <div className="bg-white rounded-[24px] p-4 shadow-sm border border-black/[0.04] space-y-3">
-                    <span className="text-[13px] font-bold text-slate-900 block">
+                  <div className="bg-white rounded-[26px] p-5 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] space-y-3.5">
+                    <span className="text-[15px] font-bold text-slate-900 block">
                       3. Add a note & send
                     </span>
 
@@ -1033,11 +1078,11 @@ export default function AeroSettleMobileApp() {
                       className="w-full px-3.5 py-3 rounded-xl bg-[#F2F2F7] text-[14px] outline-none placeholder:text-slate-400"
                     />
 
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 gap-2.5">
                       <button
                         type="button"
                         onClick={() => setSendSpeed("INSTANT")}
-                        className={`py-2.5 px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center gap-1.5 border transition ${
+                        className={`py-2.5 px-3 rounded-xl text-[13px] font-semibold flex items-center justify-center gap-1.5 border transition ${
                           sendSpeed === "INSTANT"
                             ? "bg-violet-50 border-violet-300 text-violet-800"
                             : "bg-[#F2F2F7] border-transparent text-slate-600"
@@ -1049,7 +1094,7 @@ export default function AeroSettleMobileApp() {
                       <button
                         type="button"
                         onClick={() => setSendSpeed("WIRE")}
-                        className={`py-2.5 px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center gap-1.5 border transition ${
+                        className={`py-2.5 px-3 rounded-xl text-[13px] font-semibold flex items-center justify-center gap-1.5 border transition ${
                           sendSpeed === "WIRE"
                             ? "bg-slate-900 border-slate-900 text-white"
                             : "bg-[#F2F2F7] border-transparent text-slate-600"
@@ -1059,7 +1104,7 @@ export default function AeroSettleMobileApp() {
                       </button>
                     </div>
 
-                    <div className="flex items-center justify-between text-[12px] text-slate-500 px-1">
+                    <div className="flex items-center justify-between text-[13px] text-slate-500 px-1">
                       <span>Aircraft Tail (optional)</span>
                       <input
                         type="text"
@@ -1080,348 +1125,344 @@ export default function AeroSettleMobileApp() {
                       ? "Sending..."
                       : `Send $${formatUsd(sendAmount || 0)}`}
                   </button>
-                </form>
-              )}
-            </>
-          )}
-
-          {/* ================= RECEIVE TAB ================= */}
-          {activeTab === "receive" && (
-            <div className="space-y-4">
-              {/* Your AeroSettle Receive Tag Card */}
-              <div className="bg-white rounded-[24px] p-5 shadow-sm border border-black/[0.04] space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-[12px] font-bold uppercase tracking-wider text-slate-400">
-                    Your AeroSettle Pay Tag
-                  </span>
-                  <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
-                    Ready to Receive
-                  </span>
                 </div>
-
-                <div>
-                  <p className="text-[20px] font-bold text-slate-900">
-                    @atlasglobal • {data.company.primaryHubAirport}
-                  </p>
-                  <p className="text-[12px] text-slate-500 mt-0.5">
-                    Share this tag or address to receive instant aviation
-                    settlements and automatic receipts.
-                  </p>
-                </div>
-
-                <div className="p-3 rounded-2xl bg-[#F2F2F7] flex items-center justify-between gap-2">
-                  <span className="font-mono text-[11px] text-slate-700 truncate">
-                    {primaryWalletAddr}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(primaryWalletAddr);
-                      setCopiedTag(true);
-                      setTimeout(() => setCopiedTag(false), 1800);
-                    }}
-                    className="shrink-0 px-3 py-1.5 rounded-xl bg-white text-[12px] font-semibold text-[#007AFF] shadow-sm flex items-center gap-1 active:scale-95 transition"
-                  >
-                    {copiedTag ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        Copy
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {/* Record Incoming Payment & Receipt */}
-              <form
-                onSubmit={handleReceivePayment}
-                className="bg-white rounded-[24px] p-5 shadow-sm border border-black/[0.04] space-y-4"
-              >
-                <div>
-                  <h2 className="text-[16px] font-bold text-slate-900">
-                    Receive Payment & Save Receipt
-                  </h2>
-                  <p className="text-[12px] text-slate-500 mt-0.5">
-                    Record an incoming payment from a partner to create an
-                    official receipt in your history.
-                  </p>
-                </div>
-
-                {/* Quick Sender Pills */}
-                <div className="flex flex-wrap gap-1.5">
-                  {[
-                    "Lufthansa Codeshare",
-                    "Emirates SkyCargo",
-                    "Delta Charter Ops",
-                    "Signature Flight Support",
-                  ].map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setReceiveSender(preset)}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${
-                        receiveSender === preset
-                          ? "bg-[#007AFF] text-white"
-                          : "bg-[#F2F2F7] text-slate-700 hover:bg-slate-200"
-                      }`}
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="space-y-2.5">
-                  <input
-                    type="text"
-                    placeholder="Who paid you? (Airline, Charter, FBO...)"
-                    value={receiveSender}
-                    onChange={(e) => setReceiveSender(e.target.value)}
-                    className="w-full px-3.5 py-3 rounded-xl bg-[#F2F2F7] text-[14px] outline-none placeholder:text-slate-400"
-                  />
-
-                  <div className="grid grid-cols-3 gap-2">
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="1"
-                      placeholder="Amount"
-                      value={receiveAmount}
-                      onChange={(e) => setReceiveAmount(e.target.value)}
-                      className="col-span-2 px-3.5 py-3 rounded-xl bg-[#F2F2F7] text-[16px] font-bold tabular-nums outline-none"
-                    />
-                    <select
-                      value={receiveCurrency}
-                      onChange={(e) => setReceiveCurrency(e.target.value)}
-                      className="px-3 py-3 rounded-xl bg-[#F2F2F7] text-[14px] font-semibold outline-none"
-                    >
-                      <option value="USD">USD</option>
-                      <option value="EUR">EUR</option>
-                      <option value="GBP">GBP</option>
-                      <option value="AED">AED</option>
-                      <option value="SGD">SGD</option>
-                    </select>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2">
-                    <input
-                      type="text"
-                      placeholder="Airport (KJFK)"
-                      value={receiveAirport}
-                      onChange={(e) => setReceiveAirport(e.target.value)}
-                      className="px-3.5 py-2.5 rounded-xl bg-[#F2F2F7] text-[13px] uppercase outline-none"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Note (e.g. Charter deposit)"
-                      value={receiveNote}
-                      onChange={(e) => setReceiveNote(e.target.value)}
-                      className="col-span-2 px-3.5 py-2.5 rounded-xl bg-[#F2F2F7] text-[13px] outline-none"
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full py-3.5 rounded-2xl bg-[#007AFF] hover:bg-[#0066d6] disabled:opacity-50 text-white font-bold text-[15px] shadow-sm flex items-center justify-center gap-2 active:scale-[0.98] transition"
-                >
-                  <ArrowDownLeft className="w-4 h-4" />
-                  {submitting
-                    ? "Saving Receipt..."
-                    : "Receive Payment & Get Receipt"}
-                </button>
               </form>
-            </div>
-          )}
+            )}
+          </div>
+        )}
 
-          {/* ================= RECEIPTS TAB ================= */}
-          {activeTab === "receipts" && (
-            <div className="space-y-4">
-              {/* Search & Segmented Control */}
+        {/* ================= RECEIVE TAB ================= */}
+        {activeTab === "receive" && (
+          <div className="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+            {/* Pay Tag Card */}
+            <div className="md:col-span-5 bg-white rounded-[26px] p-6 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="text-[12px] font-bold uppercase tracking-wider text-slate-400">
+                  Your AeroSettle Pay Tag
+                </span>
+                <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full">
+                  Ready to Receive
+                </span>
+              </div>
+
+              <div>
+                <p className="text-[22px] font-bold text-slate-900">
+                  @atlasglobal • {data.company.primaryHubAirport}
+                </p>
+                <p className="text-[13px] text-slate-500 mt-1 leading-relaxed">
+                  Share your AeroSettle Pay Tag or address with airlines,
+                  brokers, and FBOs to receive instant payments and automatic
+                  receipts.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-[#F2F2F7] flex items-center justify-between gap-2">
+                <span className="font-mono text-[12px] text-slate-700 truncate">
+                  {primaryWalletAddr}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(primaryWalletAddr);
+                    setCopiedTag(true);
+                    setTimeout(() => setCopiedTag(false), 1800);
+                  }}
+                  className="shrink-0 px-3 py-1.5 rounded-xl bg-white text-[12px] font-semibold text-[#007AFF] shadow-sm flex items-center gap-1 active:scale-95 transition"
+                >
+                  {copiedTag ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      Copy
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Record Incoming Payment & Receipt */}
+            <form
+              onSubmit={handleReceivePayment}
+              className="md:col-span-7 bg-white rounded-[26px] p-6 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] space-y-4"
+            >
+              <div>
+                <h2 className="text-[18px] font-bold text-slate-900">
+                  Receive Payment & Save Receipt
+                </h2>
+                <p className="text-[13px] text-slate-500 mt-0.5">
+                  Log an incoming payment from a partner to create an official
+                  receipt in your records.
+                </p>
+              </div>
+
+              {/* Quick Sender Pills */}
+              <div className="flex flex-wrap gap-2">
+                {[
+                  "Lufthansa Codeshare",
+                  "Emirates SkyCargo",
+                  "Delta Charter Ops",
+                  "Signature Flight Support",
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setReceiveSender(preset)}
+                    className={`px-3 py-1.5 rounded-full text-[12px] font-semibold transition ${
+                      receiveSender === preset
+                        ? "bg-[#007AFF] text-white"
+                        : "bg-[#F2F2F7] text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+
               <div className="space-y-3">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Who paid you? (Airline, Charter, FBO...)"
+                  value={receiveSender}
+                  onChange={(e) => setReceiveSender(e.target.value)}
+                  className="w-full px-3.5 py-3 rounded-xl bg-[#F2F2F7] text-[14px] outline-none placeholder:text-slate-400"
+                />
+
+                <div className="grid grid-cols-3 gap-2.5">
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="1"
+                    placeholder="Amount"
+                    value={receiveAmount}
+                    onChange={(e) => setReceiveAmount(e.target.value)}
+                    className="col-span-2 px-3.5 py-3 rounded-xl bg-[#F2F2F7] text-[16px] font-bold tabular-nums outline-none"
+                  />
+                  <select
+                    value={receiveCurrency}
+                    onChange={(e) => setReceiveCurrency(e.target.value)}
+                    className="px-3 py-3 rounded-xl bg-[#F2F2F7] text-[14px] font-semibold outline-none"
+                  >
+                    <option value="USD">USD</option>
+                    <option value="EUR">EUR</option>
+                    <option value="GBP">GBP</option>
+                    <option value="AED">AED</option>
+                    <option value="SGD">SGD</option>
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2.5">
                   <input
                     type="text"
-                    placeholder="Search receipts, partners, airports..."
-                    value={receiptSearch}
-                    onChange={(e) => setReceiptSearch(e.target.value)}
-                    className="w-full pl-9 pr-4 py-2.5 rounded-2xl bg-white text-[14px] shadow-sm border border-black/[0.04] outline-none placeholder:text-slate-400"
+                    placeholder="Airport (KJFK)"
+                    value={receiveAirport}
+                    onChange={(e) => setReceiveAirport(e.target.value)}
+                    className="px-3.5 py-3 rounded-xl bg-[#F2F2F7] text-[14px] uppercase outline-none"
                   />
-                </div>
-
-                {/* iOS Segmented Control */}
-                <div className="p-1 rounded-2xl bg-black/[0.06] grid grid-cols-3 gap-1">
-                  {(["ALL", "SENT", "RECEIVED"] as const).map((tab) => (
-                    <button
-                      key={tab}
-                      onClick={() => setReceiptFilter(tab)}
-                      className={`py-1.5 rounded-xl text-[13px] font-semibold transition ${
-                        receiptFilter === tab
-                          ? "bg-white text-slate-900 shadow-sm"
-                          : "text-slate-600 hover:text-slate-900"
-                      }`}
-                    >
-                      {tab === "ALL"
-                        ? "All"
-                        : tab === "SENT"
-                          ? "Sent"
-                          : "Received"}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Export All Records Row */}
-                <div className="flex items-center justify-between px-1">
-                  <span className="text-[12px] font-semibold text-slate-500">
-                    {filteredReceipts.length} Receipt Record
-                    {filteredReceipts.length === 1 ? "" : "s"}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={exportReceiptsCsv}
-                      className="px-3 py-1.5 rounded-full bg-white text-[12px] font-semibold text-slate-700 shadow-sm border border-black/5 flex items-center gap-1 hover:bg-slate-50"
-                    >
-                      <Download className="w-3 h-3 text-[#007AFF]" />
-                      CSV
-                    </button>
-                    <button
-                      onClick={exportReceiptsJson}
-                      className="px-3 py-1.5 rounded-full bg-white text-[12px] font-semibold text-slate-700 shadow-sm border border-black/5 flex items-center gap-1 hover:bg-slate-50"
-                    >
-                      <Download className="w-3 h-3 text-violet-600" />
-                      JSON
-                    </button>
-                  </div>
+                  <input
+                    type="text"
+                    placeholder="Note (e.g. Charter deposit)"
+                    value={receiveNote}
+                    onChange={(e) => setReceiveNote(e.target.value)}
+                    className="col-span-2 px-3.5 py-3 rounded-xl bg-[#F2F2F7] text-[14px] outline-none"
+                  />
                 </div>
               </div>
 
-              {/* All Receipts List */}
-              <div className="bg-white rounded-[24px] overflow-hidden shadow-sm border border-black/[0.04] divide-y divide-slate-100">
-                {filteredReceipts.length === 0 ? (
-                  <div className="p-8 text-center text-[13px] text-slate-500">
-                    No matching receipts found.
-                  </div>
-                ) : (
-                  filteredReceipts.map((tx) => {
-                    const isRec = tx.direction === "RECEIVED";
-                    const isPending = tx.status !== "COMPLETED";
-                    return (
-                      <button
-                        key={tx.id}
-                        onClick={() => setSelectedReceipt(tx)}
-                        className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 active:bg-slate-100 transition text-left"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div
-                            className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
-                              isPending
-                                ? "bg-amber-100 text-amber-600"
-                                : isRec
-                                  ? "bg-emerald-100 text-emerald-600"
-                                  : "bg-violet-100 text-violet-700"
-                            }`}
-                          >
-                            {isPending ? (
-                              <Clock className="w-5 h-5" />
-                            ) : isRec ? (
-                              <ArrowDownLeft className="w-5 h-5" />
-                            ) : (
-                              <ArrowUpRight className="w-5 h-5" />
-                            )}
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-[14px] font-semibold text-slate-900 truncate">
-                              {isRec ? tx.senderName : tx.recipientName}
-                            </p>
-                            <p className="text-[11px] text-slate-500 truncate">
-                              {tx.transactionReference} • {tx.airportIcao} •{" "}
-                              {formatShortDate(tx.settledAt || tx.createdAt)}
-                            </p>
-                            {tx.memoText && (
-                              <p className="text-[11px] text-slate-400 truncate">
-                                {tx.memoText}
-                              </p>
-                            )}
-                          </div>
-                        </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full py-4 rounded-2xl bg-[#007AFF] hover:bg-[#0066d6] disabled:opacity-50 text-white font-bold text-[15px] shadow-sm flex items-center justify-center gap-2 active:scale-[0.98] transition"
+              >
+                <ArrowDownLeft className="w-4 h-4" />
+                {submitting
+                  ? "Saving Receipt..."
+                  : "Receive Payment & Get Receipt"}
+              </button>
+            </form>
+          </div>
+        )}
 
-                        <div className="text-right shrink-0">
-                          <p
-                            className={`text-[14px] font-bold tabular-nums ${
-                              isRec ? "text-emerald-600" : "text-slate-900"
-                            }`}
-                          >
-                            {isRec ? "+" : "-"}${formatUsd(tx.usdEquivalent)}
-                          </p>
-                          <p className="text-[11px] font-medium text-[#007AFF]">
-                            {tx.sourceCurrency !== tx.destinationCurrency
-                              ? formatDecimalCurrency(
-                                  tx.destinationAmount,
-                                  tx.destinationCurrency
-                                )
-                              : "View Receipt"}
-                          </p>
+        {/* ================= RECEIPTS TAB ================= */}
+        {activeTab === "receipts" && (
+          <div className="max-w-4xl mx-auto space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Search receipts, partners, airports, notes..."
+                  value={receiptSearch}
+                  onChange={(e) => setReceiptSearch(e.target.value)}
+                  className="w-full pl-10 pr-4 py-3 rounded-2xl bg-white text-[14px] shadow-[0_2px_10px_rgba(0,0,0,0.03)] border border-black/[0.04] outline-none placeholder:text-slate-400"
+                />
+              </div>
+
+              {/* iOS Segmented Control */}
+              <div className="p-1 rounded-2xl bg-black/[0.06] grid grid-cols-3 gap-1 sm:w-64 shrink-0">
+                {(["ALL", "SENT", "RECEIVED"] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    onClick={() => setReceiptFilter(tab)}
+                    className={`py-2 rounded-xl text-[13px] font-semibold transition ${
+                      receiptFilter === tab
+                        ? "bg-white text-slate-900 shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {tab === "ALL"
+                      ? "All"
+                      : tab === "SENT"
+                        ? "Sent"
+                        : "Received"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Export Bar */}
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[13px] font-semibold text-slate-500">
+                {filteredReceipts.length} Receipt Record
+                {filteredReceipts.length === 1 ? "" : "s"}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={exportReceiptsCsv}
+                  className="px-3.5 py-1.5 rounded-full bg-white text-[12px] font-semibold text-slate-700 shadow-sm border border-black/5 flex items-center gap-1.5 hover:bg-slate-50"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#007AFF]" />
+                  Export CSV
+                </button>
+                <button
+                  onClick={exportReceiptsJson}
+                  className="px-3.5 py-1.5 rounded-full bg-white text-[12px] font-semibold text-slate-700 shadow-sm border border-black/5 flex items-center gap-1.5 hover:bg-slate-50"
+                >
+                  <Download className="w-3.5 h-3.5 text-violet-600" />
+                  Export JSON
+                </button>
+              </div>
+            </div>
+
+            {/* All Receipts List */}
+            <div className="bg-white rounded-[26px] overflow-hidden shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] divide-y divide-slate-100">
+              {filteredReceipts.length === 0 ? (
+                <div className="p-10 text-center text-[14px] text-slate-500">
+                  No matching receipts found.
+                </div>
+              ) : (
+                filteredReceipts.map((tx) => {
+                  const isRec = tx.direction === "RECEIVED";
+                  const isPending = tx.status !== "COMPLETED";
+                  return (
+                    <button
+                      key={tx.id}
+                      onClick={() => setSelectedReceipt(tx)}
+                      className="w-full px-5 py-4 flex items-center justify-between gap-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div
+                          className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 ${
+                            isPending
+                              ? "bg-amber-100 text-amber-600"
+                              : isRec
+                                ? "bg-emerald-100 text-emerald-600"
+                                : "bg-violet-100 text-violet-700"
+                          }`}
+                        >
+                          {isPending ? (
+                            <Clock className="w-5 h-5" />
+                          ) : isRec ? (
+                            <ArrowDownLeft className="w-5 h-5" />
+                          ) : (
+                            <ArrowUpRight className="w-5 h-5" />
+                          )}
                         </div>
-                      </button>
-                    );
-                  })
+                        <div className="min-w-0">
+                          <p className="text-[15px] font-semibold text-slate-900 truncate">
+                            {isRec ? tx.senderName : tx.recipientName}
+                          </p>
+                          <p className="text-[12px] text-slate-500 truncate">
+                            {tx.transactionReference} • {tx.airportIcao} •{" "}
+                            {formatShortDate(tx.settledAt || tx.createdAt)}
+                          </p>
+                          {tx.memoText && (
+                            <p className="text-[12px] text-slate-400 truncate mt-0.5">
+                              {tx.memoText}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <p
+                          className={`text-[15px] font-bold tabular-nums ${
+                            isRec ? "text-emerald-600" : "text-slate-900"
+                          }`}
+                        >
+                          {isRec ? "+" : "-"}${formatUsd(tx.usdEquivalent)}
+                        </p>
+                        <p className="text-[12px] font-medium text-[#007AFF]">
+                          {tx.sourceCurrency !== tx.destinationCurrency
+                            ? formatDecimalCurrency(
+                                tx.destinationAmount,
+                                tx.destinationCurrency
+                              )
+                            : "View Receipt"}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Mobile / iPhone Frosted Bottom Tab Bar (hidden on iPad/Desktop) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 bg-white/85 backdrop-blur-xl border-t border-black/[0.06] px-4 pt-2 pb-5 grid grid-cols-4 gap-1 z-30"
+      >
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              onClick={() => {
+                if (item.id === "send") setSentSuccessTx(null);
+                setActiveTab(item.id);
+              }}
+              className={`flex flex-col items-center gap-1 py-1 rounded-xl transition ${
+                active
+                  ? "text-violet-700"
+                  : "text-slate-400 hover:text-slate-600"
+              }`}
+            >
+              <div className="relative">
+                <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 1.9} />
+                {item.id === "receipts" && data.transactions.length > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5 px-1 min-w-[16px] h-4 rounded-full bg-[#007AFF] text-white text-[9px] font-bold flex items-center justify-center">
+                    {data.transactions.length}
+                  </span>
                 )}
               </div>
-            </div>
-          )}
-        </main>
+              <span className="text-[11px] font-semibold">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
 
-        {/* iOS Frosted Glass Bottom Tab Bar */}
-        <nav className="absolute bottom-0 inset-x-0 bg-white/85 backdrop-blur-xl border-t border-black/[0.06] px-4 pt-2 pb-5 sm:pb-6 grid grid-cols-4 gap-1 z-20">
-          {(
-            [
-              { id: "home", label: "Home", icon: Home },
-              { id: "send", label: "Send", icon: Send },
-              { id: "receive", label: "Receive", icon: ArrowDownLeft },
-              { id: "receipts", label: "Receipts", icon: Receipt },
-            ] as const
-          ).map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => {
-                  if (item.id === "send") setSentSuccessTx(null);
-                  setActiveTab(item.id);
-                }}
-                className={`flex flex-col items-center gap-1 py-1 rounded-xl transition ${
-                  active
-                    ? "text-violet-700"
-                    : "text-slate-400 hover:text-slate-600"
-                }`}
-              >
-                <div className="relative">
-                  <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 1.9} />
-                  {item.id === "receipts" && data.transactions.length > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 px-1 min-w-[16px] h-4 rounded-full bg-[#007AFF] text-white text-[9px] font-bold flex items-center justify-center">
-                      {data.transactions.length}
-                    </span>
-                  )}
-                </div>
-                <span className="text-[11px] font-semibold">{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Digital Receipt Sheet Modal */}
-        <ReceiptSheetModal
-          transaction={selectedReceipt}
-          onClose={() => setSelectedReceipt(null)}
-        />
-      </div>
+      {/* Digital Receipt Sheet Modal */}
+      <ReceiptSheetModal
+        transaction={selectedReceipt}
+        onClose={() => setSelectedReceipt(null)}
+      />
     </div>
   );
 }
