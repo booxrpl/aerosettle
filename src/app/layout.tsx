@@ -1,10 +1,17 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "AeroSettle — Global Aviation Payment & XRPL Settlement Platform",
+  title: "AeroSettle — Simple Aviation Payments & Receipts",
   description:
-    "Enterprise B2B aviation financial operating system powered by the XRP Ledger for international fuel uplift, MRO overhaul, aircraft parts, and ground handling settlement.",
+    "Send, receive, and track instant aviation payments and digital receipts in a clean, mobile-first experience.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  themeColor: "#f2f2f7",
 };
 
 export default function RootLayout({
@@ -14,7 +21,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body className="min-h-screen bg-slate-50 text-slate-900">
+      <body className="min-h-screen bg-[#e5e5ea] text-slate-900 antialiased selection:bg-violet-200 selection:text-violet-950">
         {children}
       </body>
     </html>

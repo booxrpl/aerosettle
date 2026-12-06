@@ -1,101 +1,52 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
-  Plane,
-  LayoutDashboard,
-  Send,
-  Globe2,
-  Building2,
-  FileText,
-  Landmark,
-  History,
-  BarChart3,
-  Settings,
-  ShieldCheck,
-  Clock,
-  ArrowUpRight,
   ArrowDownLeft,
+  ArrowUpRight,
+  Check,
   CheckCircle2,
-  AlertTriangle,
-  Search,
-  Plus,
-  Filter,
-  Download,
-  RefreshCw,
   ChevronRight,
-  UserCheck,
-  Lock,
-  Eye,
-  XCircle,
+  Clock,
+  Copy,
+  Download,
+  Home,
+  Plane,
+  Plus,
+  Receipt,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldCheck,
   Sparkles,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Menu,
   X,
 } from "lucide-react";
-import { DecimalMoney, formatDecimalCurrency } from "@/lib/decimal";
+import { formatDecimalCurrency } from "@/lib/decimal";
 import {
-  AviationCategory,
-  AuditLogRecord,
   BeneficiaryRecord,
   CompanyRecord,
-  CurrencyExchangeQuoteRecord,
-  InvoiceRecord,
-  NotificationRecord,
-  PaymentCorridorSpec,
   PaymentRecord,
-  RolePermissionRecord,
   SettlementRail,
   TransactionLedgerRecord,
-  TreasuryAccountRecord,
   UserRecord,
-  WalletReferenceRecord,
-  XrplNetworkMode,
 } from "@/types/aerosettle";
-import {
-  ExecutionClassificationBadge,
-  OnboardingAndAuthModal,
-  PaymentConfirmationModal,
-} from "@/components/PaymentConfirmationModal";
-import {
-  InternationalSettlementView,
-  TreasuryOverviewView,
-} from "@/components/SettlementAndTreasuryViews";
-import {
-  AnalyticsAndReportingView,
-  SettingsAndCompanyView,
-} from "@/components/AnalyticsAndSettingsViews";
+import { ReceiptSheetModal } from "@/components/ReceiptSheetModal";
 
-type NavSectionId =
-  | "dashboard"
-  | "payments"
-  | "settlement"
-  | "beneficiaries"
-  | "invoices"
-  | "treasury"
-  | "transactions"
-  | "analytics"
-  | "settings";
+type AppTab = "home" | "send" | "receive" | "receipts";
 
-interface PlatformStateResponse {
+interface PlatformState {
   isDemoEnvironment: boolean;
-  activeUserId: string;
-  xrplNetworkMode: XrplNetworkMode;
   company: CompanyRecord;
   activeUser: UserRecord;
-  activePermissions: RolePermissionRecord;
-  users: UserRecord[];
-  rolePermissions: RolePermissionRecord[];
   beneficiaries: BeneficiaryRecord[];
-  invoices: InvoiceRecord[];
   payments: PaymentRecord[];
   transactions: TransactionLedgerRecord[];
-  treasuryAccounts: TreasuryAccountRecord[];
-  wallets: WalletReferenceRecord[];
-  auditLogs: AuditLogRecord[];
-  notifications: NotificationRecord[];
-  corridors: PaymentCorridorSpec[];
+  treasuryAccounts?: Array<{
+    id: string;
+    currency: string;
+    availableBalance: string;
+  }>;
+  wallets: Array<{ id: string; label: string; classicAddress: string }>;
   fxRates: Record<string, string>;
   kpis: {
     totalVolumeUsd: string;
@@ -105,2992 +56,1372 @@ interface PlatformStateResponse {
     pendingPaymentsCount: number;
     averageSettlementSec: number;
     totalTreasuryUsd: string;
-    outstandingPayablesUsd: string;
   };
 }
 
-export default function AeroSettleApp() {
-  const [activeTab, setActiveTab] = useState<NavSectionId>("dashboard");
-  const [data, setData] = useState<PlatformStateResponse | null>(null);
+function getInitials(name: string): string {
+  const words = name.trim().split(/\s+/);
+  if (words.length >= 2) {
+    return `${words[0][0]}${words[1][0]}`.toUpperCase();
+  }
+  return name.slice(0, 2).toUpperCase();
+}
+
+function formatUsd(val: string | number): string {
+  const num = Number(val || 0);
+  return num.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function formatShortDate(iso?: string): string {
+  if (!iso) return "";
+  return new Date(iso).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+  });
+}
+
+const AVATAR_COLORS = [
+  "bg-violet-100 text-violet-700",
+  "bg-sky-100 text-sky-700",
+  "bg-emerald-100 text-emerald-700",
+  "bg-amber-100 text-amber-700",
+  "bg-rose-100 text-rose-700",
+  "bg-indigo-100 text-indigo-700",
+];
+
+export default function AeroSettleMobileApp() {
+  const [data, setData] = useState<PlatformState | null>(null);
   const [loading, setLoading] = useState(true);
-  const [toastMsg, setToastMsg] = useState<{
-    type: "success" | "error" | "info";
+  const [activeTab, setActiveTab] = useState<AppTab>("home");
+  const [selectedReceipt, setSelectedReceipt] =
+    useState<TransactionLedgerRecord | null>(null);
+  const [toast, setToast] = useState<{
+    type: "success" | "error";
     text: string;
   } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  // Modals & Inspection State
-  const [selectedConfirmationPayment, setSelectedConfirmationPayment] =
-    useState<PaymentRecord | null>(null);
-  const [isAuthOnboardingOpen, setIsAuthOnboardingOpen] = useState(false);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-  const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+  // Send state (Zelle-style)
+  const [sendSearch, setSendSearch] = useState("");
+  const [selectedRecipientId, setSelectedRecipientId] = useState<string>("");
+  const [sendAmount, setSendAmount] = useState("25000");
+  const [sendNote, setSendNote] = useState("");
+  const [sendTail, setSendTail] = useState("N789AS");
+  const [sendSpeed, setSendSpeed] = useState<"INSTANT" | "WIRE">("INSTANT");
+  const [sentSuccessTx, setSentSuccessTx] =
+    useState<TransactionLedgerRecord | null>(null);
 
-  const handleSelectNav = (tab: NavSectionId) => {
-    setActiveTab(tab);
-    setIsMobileNavOpen(false);
-    if (typeof window !== "undefined") {
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    }
+  // Add Contact quick sheet
+  const [showAddContact, setShowAddContact] = useState(false);
+  const [newContactName, setNewContactName] = useState("");
+  const [newContactAirport, setNewContactAirport] = useState("");
+  const [newContactCurrency, setNewContactCurrency] = useState("USD");
+
+  // Receive state
+  const [receiveSender, setReceiveSender] = useState("");
+  const [receiveAmount, setReceiveAmount] = useState("15000");
+  const [receiveCurrency, setReceiveCurrency] = useState("USD");
+  const [receiveAirport, setReceiveAirport] = useState("KJFK");
+  const [receiveNote, setReceiveNote] = useState("");
+  const [copiedTag, setCopiedTag] = useState(false);
+
+  // Receipts filter state
+  const [receiptFilter, setReceiptFilter] = useState<
+    "ALL" | "SENT" | "RECEIVED"
+  >("ALL");
+  const [receiptSearch, setReceiptSearch] = useState("");
+
+  const showToast = (type: "success" | "error", text: string) => {
+    setToast({ type, text });
+    setTimeout(() => setToast(null), 3200);
   };
 
-  // Payment Creation Wizard State (Create -> Review -> Submit -> Confirm)
-  const [paymentWizardStep, setPaymentWizardStep] = useState<
-    "FORM" | "REVIEW"
-  >("FORM");
-  const [payBeneficiaryId, setPayBeneficiaryId] = useState<string>("");
-  const [payInvoiceId, setPayInvoiceId] = useState<string>("");
-  const [payInvoiceNumber, setPayInvoiceNumber] = useState<string>("");
-  const [paySourceCurrency, setPaySourceCurrency] = useState<string>("USD");
-  const [payDestCurrency, setPayDestCurrency] = useState<string>("AED");
-  const [payAmount, setPayAmount] = useState<string>("148672.57");
-  const [payRail, setPayRail] = useState<SettlementRail>("XRPL_BRIDGE");
-  const [payPurpose, setPayPurpose] = useState<string>("JET_A1_UPLIFT");
-  const [payTailNumber, setPayTailNumber] = useState<string>("N789AS");
-  const [payAirportIcao, setPayAirportIcao] = useState<string>("OMDB");
-  const [payMemo, setPayMemo] = useState<string>(
-    "Widebody Jet A-1 Hydrant Uplift Settlement at OMDB Gate C14"
-  );
-  const [liveQuote, setLiveQuote] =
-    useState<CurrencyExchangeQuoteRecord | null>(null);
-  const [submittingPayment, setSubmittingPayment] = useState(false);
-
-  // Beneficiary Filter & New Supplier Modal
-  const [supplierSearch, setSupplierSearch] = useState("");
-  const [supplierCategoryFilter, setSupplierCategoryFilter] = useState("ALL");
-  const [selectedBeneficiaryDetail, setSelectedBeneficiaryDetail] =
-    useState<BeneficiaryRecord | null>(null);
-  const [showAddSupplierModal, setShowAddSupplierModal] = useState(false);
-  const [newSupLegalName, setNewSupLegalName] = useState("");
-  const [newSupTradingName, setNewSupTradingName] = useState("");
-  const [newSupCountryCode, setNewSupCountryCode] = useState("AE");
-  const [newSupCountryName, setNewSupCountryName] = useState(
-    "United Arab Emirates"
-  );
-  const [newSupCity, setNewSupCity] = useState("Dubai");
-  const [newSupIcao, setNewSupIcao] = useState("OMDB");
-  const [newSupCategory, setNewSupCategory] =
-    useState<AviationCategory>("FUEL_SUPPLIER");
-  const [newSupCurrency, setNewSupCurrency] = useState("AED");
-  const [newSupIban, setNewSupIban] = useState("AE070331234567890999888");
-  const [newSupSwift, setNewSupSwift] = useState("EBILAEADXXX");
-  const [newSupXrplAddr, setNewSupXrplAddr] = useState(
-    "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
-  );
-  const [newSupCert, setNewSupCert] = useState("EASA.145.0982");
-
-  // Invoices Filter & Create Invoice Modal
-  const [invoiceStatusFilter, setInvoiceStatusFilter] = useState("ALL");
-  const [showCreateInvoiceModal, setShowCreateInvoiceModal] = useState(false);
-  const [invBeneficiaryId, setInvBeneficiaryId] = useState("");
-  const [invNumber, setInvNumber] = useState("INV-DXB-2026-9104");
-  const [invCurrency, setInvCurrency] = useState("AED");
-  const [invDueDate, setInvDueDate] = useState("2026-11-25");
-  const [invTailNumber, setInvTailNumber] = useState("N789AS");
-  const [invFlightNumber, setInvFlightNumber] = useState("AG-402");
-  const [invDocName, setInvDocName] = useState(
-    "Supplier_Aviation_Invoice_9104.pdf"
-  );
-  const [invLineDesc, setInvLineDesc] = useState(
-    "Jet A-1 Hydrant Refueling Uplift (OMDB)"
-  );
-  const [invLineQty, setInvLineQty] = useState("85000");
-  const [invLineUnit, setInvLineUnit] = useState("LITERS");
-  const [invLinePrice, setInvLinePrice] = useState("3.20");
-
-  // Transaction History Filters
-  const [txSearch, setTxSearch] = useState("");
-  const [txCurrencyFilter, setTxCurrencyFilter] = useState("ALL");
-  const [txCountryFilter, setTxCountryFilter] = useState("ALL");
-  const [txStatusFilter, setTxStatusFilter] = useState("ALL");
-  const [txRailFilter, setTxRailFilter] = useState("ALL");
-  const [txMinAmount, setTxMinAmount] = useState("");
-
-  const showToast = (
-    text: string,
-    type: "success" | "error" | "info" = "info"
-  ) => {
-    setToastMsg({ text, type });
-    setTimeout(() => setToastMsg(null), 4500);
-  };
-
-  const fetchPlatformData = async () => {
+  const loadState = async () => {
     try {
-      const res = await fetch("/api/platform");
-      const json: PlatformStateResponse = await res.json();
+      const res = await fetch("/api/platform", { cache: "no-store" });
+      if (!res.ok) throw new Error("Failed to load AeroSettle");
+      const json: PlatformState = await res.json();
       setData(json);
-      if (!payBeneficiaryId && json.beneficiaries.length > 0) {
-        const firstBen = json.beneficiaries[0];
-        setPayBeneficiaryId(firstBen.id);
-        setPayDestCurrency(firstBen.defaultCurrency);
-        setPayAirportIcao(firstBen.airportIcao);
-        setInvBeneficiaryId(firstBen.id);
+      if (!selectedRecipientId && json.beneficiaries.length > 0) {
+        const firstVerified =
+          json.beneficiaries.find((b) => b.sanctionsStatus === "CLEARED") ||
+          json.beneficiaries[0];
+        setSelectedRecipientId(firstVerified.id);
       }
     } catch {
-      showToast("Failed to load platform state.", "error");
+      showToast("error", "Could not connect to AeroSettle server.");
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchPlatformData();
+    loadState();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Automatically refresh quote when payment inputs change
-  useEffect(() => {
-    if (!payAmount || Number(payAmount) <= 0) return;
-    const timer = setTimeout(async () => {
-      try {
-        const res = await fetch("/api/platform", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "CREATE_QUOTE",
-            sourceCurrency: paySourceCurrency,
-            destinationCurrency: payDestCurrency,
-            sourceAmount: payAmount,
-            settlementRail: payRail,
-          }),
-        });
-        const json = await res.json();
-        if (json.quote) setLiveQuote(json.quote);
-      } catch {
-        // ignore quote poll errors
-      }
-    }, 180);
-    return () => clearTimeout(timer);
-  }, [paySourceCurrency, payDestCurrency, payAmount, payRail]);
+  const selectedRecipient = useMemo(
+    () =>
+      data?.beneficiaries.find((b) => b.id === selectedRecipientId) || null,
+    [data, selectedRecipientId]
+  );
 
-  const handleSelectBeneficiaryForPayment = (benId: string) => {
-    setPayBeneficiaryId(benId);
-    const ben = data?.beneficiaries.find((b) => b.id === benId);
-    if (ben) {
-      setPayDestCurrency(ben.defaultCurrency);
-      setPayAirportIcao(ben.airportIcao);
-      setPayRail(ben.supplierProfile.preferredSettlementRail);
-      setPayMemo(
-        `Aviation Supplier Settlement to ${ben.tradingName} (${ben.airportIcao})`
+  const estimatedConverted = useMemo(() => {
+    if (!selectedRecipient || !data?.fxRates) return null;
+    const amt = Number(sendAmount || 0);
+    if (!amt || amt <= 0) return null;
+    const rate = Number(data.fxRates[selectedRecipient.defaultCurrency] || "1");
+    return (amt * rate).toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  }, [selectedRecipient, sendAmount, data]);
+
+  const pendingPayments = useMemo(
+    () =>
+      (data?.payments || []).filter((p) => p.status === "AWAITING_APPROVAL"),
+    [data]
+  );
+
+  const filteredContacts = useMemo(() => {
+    const list = data?.beneficiaries || [];
+    const q = sendSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (b) =>
+        b.tradingName.toLowerCase().includes(q) ||
+        b.airportIcao.toLowerCase().includes(q) ||
+        b.city.toLowerCase().includes(q) ||
+        b.defaultCurrency.toLowerCase().includes(q)
+    );
+  }, [data, sendSearch]);
+
+  const filteredReceipts = useMemo(() => {
+    const list = data?.transactions || [];
+    return list.filter((tx) => {
+      if (receiptFilter === "SENT" && tx.direction === "RECEIVED") return false;
+      if (receiptFilter === "RECEIVED" && tx.direction !== "RECEIVED")
+        return false;
+      const q = receiptSearch.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        tx.transactionReference.toLowerCase().includes(q) ||
+        tx.recipientName.toLowerCase().includes(q) ||
+        tx.senderName.toLowerCase().includes(q) ||
+        tx.airportIcao.toLowerCase().includes(q) ||
+        (tx.memoText || "").toLowerCase().includes(q) ||
+        (tx.aircraftTailNumber || "").toLowerCase().includes(q)
       );
+    });
+  }, [data, receiptFilter, receiptSearch]);
+
+  const handleQuickSendTo = (beneficiaryId: string) => {
+    setSelectedRecipientId(beneficiaryId);
+    setSentSuccessTx(null);
+    setActiveTab("send");
+  };
+
+  const handleSendPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRecipient) {
+      showToast("error", "Pick a recipient first.");
+      return;
     }
-  };
-
-  const handleLaunchPayInvoice = (inv: InvoiceRecord) => {
-    setPayBeneficiaryId(inv.beneficiaryId);
-    setPayInvoiceId(inv.id);
-    setPayInvoiceNumber(inv.invoiceNumber);
-    setPaySourceCurrency("USD");
-    setPayDestCurrency(inv.currency);
-    setPayAmount(inv.usdEquivalent);
-    setPayRail("XRPL_BRIDGE");
-    setPayTailNumber(inv.aircraftTailNumber || "N789AS");
-    setPayAirportIcao(inv.airportIcao || "OMDB");
-    setPayMemo(
-      `Invoice Settlement: ${inv.invoiceNumber} (${inv.beneficiaryName})`
-    );
-    setPaymentWizardStep("FORM");
-    setActiveTab("payments");
-    showToast(
-      `Pre-loaded invoice ${inv.invoiceNumber} (${inv.currency} ${inv.totalAmount}) into Payment Builder.`,
-      "info"
-    );
-  };
-
-  const handleLaunchCorridorPayment = (corridor: PaymentCorridorSpec) => {
-    const matchingBen = data?.beneficiaries.find(
-      (b) => b.defaultCurrency === corridor.destinationCurrency
-    );
-    if (matchingBen) {
-      setPayBeneficiaryId(matchingBen.id);
+    const numericAmount = Number(sendAmount);
+    if (!numericAmount || numericAmount <= 0) {
+      showToast("error", "Enter an amount greater than $0.");
+      return;
     }
-    setPaySourceCurrency(corridor.sourceCurrency);
-    setPayDestCurrency(corridor.destinationCurrency);
-    setPayRail(corridor.xrplBridgeSupported ? "XRPL_BRIDGE" : "SWIFT_GPI");
-    setPayAmount("125000.00");
-    setPayMemo(`Corridor Settlement: ${corridor.name}`);
-    setPaymentWizardStep("FORM");
-    setActiveTab("payments");
-  };
 
-  const handleExecuteCreatePayment = async (opts: {
-    saveAsDraft?: boolean;
-    forceImmediateAuthorizedExecution?: boolean;
-  }) => {
-    setSubmittingPayment(true);
+    setSubmitting(true);
     try {
+      const supportsXrpl =
+        selectedRecipient.supportedRails.includes("XRPL_BRIDGE");
+      const chosenRail: SettlementRail =
+        sendSpeed === "INSTANT" && supportsXrpl ? "XRPL_BRIDGE" : "SWIFT_GPI";
+
       const res = await fetch("/api/platform", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "CREATE_PAYMENT",
-          beneficiaryId: payBeneficiaryId,
-          invoiceId: payInvoiceId || undefined,
-          invoiceNumber: payInvoiceNumber || undefined,
-          sourceCurrency: paySourceCurrency,
-          destinationCurrency: payDestCurrency,
-          sourceAmount: payAmount,
-          settlementRail: payRail,
-          purposeCode: payPurpose,
-          aircraftTailNumber: payTailNumber,
-          airportIcao: payAirportIcao,
-          memoText: payMemo,
-          saveAsDraft: opts.saveAsDraft,
-          forceImmediateAuthorizedExecution:
-            opts.forceImmediateAuthorizedExecution,
+          beneficiaryId: selectedRecipient.id,
+          sourceCurrency: "USD",
+          destinationCurrency: selectedRecipient.defaultCurrency,
+          sourceAmount: numericAmount.toFixed(2),
+          settlementRail: chosenRail,
+          aircraftTailNumber: sendTail.trim() || "N789AS",
+          airportIcao: selectedRecipient.airportIcao,
+          memoText:
+            sendNote.trim() ||
+            `Payment to ${selectedRecipient.tradingName} (${selectedRecipient.airportIcao})`,
+          forceImmediateAuthorizedExecution: true,
         }),
       });
       const json = await res.json();
       if (!res.ok) {
-        showToast(json.error || "Payment creation failed.", "error");
-        return;
+        throw new Error(json.error || "Payment failed");
       }
-      await fetchPlatformData();
-      setPaymentWizardStep("FORM");
-      setPayInvoiceId("");
-      setPayInvoiceNumber("");
-      setSelectedConfirmationPayment(json.payment);
+
+      await loadState();
+      const refreshed = await fetch("/api/platform", { cache: "no-store" });
+      const freshJson: PlatformState = await refreshed.json();
+      setData(freshJson);
+      const matchedTx = freshJson.transactions.find(
+        (t) => t.paymentId === json.payment.id
+      );
+      setSentSuccessTx(matchedTx || freshJson.transactions[0] || null);
+      setSendNote("");
+      showToast("success", "Payment sent & receipt saved!");
+    } catch (err) {
       showToast(
-        `Payment ${json.payment.paymentReference} created (${json.payment.status}).`,
-        "success"
+        "error",
+        err instanceof Error ? err.message : "Could not send payment."
       );
     } finally {
-      setSubmittingPayment(false);
+      setSubmitting(false);
     }
   };
 
-  const handleApproveOrRejectPayment = async (
-    paymentId: string,
-    decision: "APPROVED" | "REJECTED"
-  ) => {
-    const res = await fetch("/api/platform", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "APPROVE_OR_REJECT_PAYMENT",
-        paymentId,
-        decision,
-      }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      showToast(json.error || "Approval action denied.", "error");
+  const handleReceivePayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const numericAmount = Number(receiveAmount);
+    if (!receiveSender.trim()) {
+      showToast("error", "Enter who sent the payment.");
       return;
     }
-    await fetchPlatformData();
-    if (decision === "APPROVED") {
-      setSelectedConfirmationPayment(json.payment);
+    if (!numericAmount || numericAmount <= 0) {
+      showToast("error", "Enter an amount greater than $0.");
+      return;
     }
-    showToast(
-      `Payment ${json.payment.paymentReference} ${decision.toLowerCase()}.`,
-      "success"
-    );
-  };
 
-  const handleCompletePendingSettlement = async (paymentId: string) => {
-    const res = await fetch("/api/platform", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "COMPLETE_PENDING_SETTLEMENT",
-        paymentId,
-      }),
-    });
-    const json = await res.json();
-    if (res.ok) {
-      await fetchPlatformData();
-      setSelectedConfirmationPayment(json.payment);
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/platform", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "RECEIVE_PAYMENT",
+          senderName: receiveSender.trim(),
+          amount: numericAmount.toFixed(2),
+          currency: receiveCurrency,
+          airportIcao: receiveAirport.trim() || "KJFK",
+          memoText:
+            receiveNote.trim() ||
+            `Incoming aviation payment from ${receiveSender.trim()}`,
+          settlementRail: "XRPL_BRIDGE",
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || "Could not record incoming payment");
+      }
+      await loadState();
+      setReceiveSender("");
+      setReceiveNote("");
+      setSelectedReceipt(json.transaction);
+      showToast("success", "Payment received & receipt saved!");
+    } catch (err) {
       showToast(
-        `Confirmed local off-ramp payout for ${json.payment.paymentReference}.`,
-        "success"
+        "error",
+        err instanceof Error ? err.message : "Failed to save receipt."
       );
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  const handleAddBeneficiary = async (e: React.FormEvent) => {
+  const handleApprovePending = async (paymentId: string) => {
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/platform", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "APPROVE_OR_REJECT_PAYMENT",
+          paymentId,
+          decision: "APPROVED",
+          comment: "Approved via AeroSettle Mobile.",
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Approval failed");
+      await loadState();
+      showToast("success", "Approved & receipt added to Records.");
+    } catch (err) {
+      showToast(
+        "error",
+        err instanceof Error ? err.message : "Approval failed."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAddContact = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch("/api/platform", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "CREATE_BENEFICIARY",
-        legalName: newSupLegalName,
-        tradingName: newSupTradingName || newSupLegalName,
-        countryCode: newSupCountryCode,
-        countryName: newSupCountryName,
-        city: newSupCity,
-        airportIcao: newSupIcao,
-        category: newSupCategory,
-        defaultCurrency: newSupCurrency,
-        ibanOrAccount: newSupIban,
-        swiftBic: newSupSwift,
-        xrplDestinationAddr: newSupXrplAddr,
-        faaEasaCertNumber: newSupCert,
-      }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      showToast(json.error || "Could not add beneficiary.", "error");
+    if (!newContactName.trim()) {
+      showToast("error", "Enter a partner name.");
       return;
     }
-    setShowAddSupplierModal(false);
-    setNewSupLegalName("");
-    setNewSupTradingName("");
-    await fetchPlatformData();
-    showToast(
-      `Added verified supplier ${json.beneficiary.tradingName}.`,
-      "success"
-    );
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/platform", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "CREATE_BENEFICIARY",
+          legalName: newContactName.trim(),
+          tradingName: newContactName.trim(),
+          airportIcao: (newContactAirport.trim() || "KJFK").toUpperCase(),
+          defaultCurrency: newContactCurrency,
+          supportedRails: ["XRPL_BRIDGE", "SWIFT_GPI"],
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Could not add contact");
+      await loadState();
+      setSelectedRecipientId(json.beneficiary.id);
+      setNewContactName("");
+      setNewContactAirport("");
+      setShowAddContact(false);
+      showToast("success", "Aviation contact added!");
+    } catch (err) {
+      showToast(
+        "error",
+        err instanceof Error ? err.message : "Could not add contact."
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleCreateInvoice = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = await fetch("/api/platform", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "CREATE_INVOICE",
-        beneficiaryId: invBeneficiaryId,
-        invoiceNumber: invNumber,
-        currency: invCurrency,
-        dueDate: invDueDate,
-        aircraftTailNumber: invTailNumber,
-        flightNumber: invFlightNumber,
-        documentFileName: invDocName,
-        taxRateBps: 500, // 5% VAT/Tax
-        lineItems: [
+  const handleResetDemo = async () => {
+    setSubmitting(true);
+    try {
+      await fetch("/api/platform", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "RESET_DEMO_DATA" }),
+      });
+      setSentSuccessTx(null);
+      await loadState();
+      showToast("success", "Demo records reset.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const exportReceiptsCsv = () => {
+    const rows = [
+      [
+        "Receipt #",
+        "Direction",
+        "From",
+        "To",
+        "Airport",
+        "USD Amount",
+        "Local Amount",
+        "Rail",
+        "Status",
+        "Date",
+        "Note",
+      ].join(","),
+      ...filteredReceipts.map((tx) =>
+        [
+          tx.transactionReference,
+          tx.direction === "RECEIVED" ? "RECEIVED" : "SENT",
+          `"${tx.senderName.replace(/"/g, '""')}"`,
+          `"${tx.recipientName.replace(/"/g, '""')}"`,
+          tx.airportIcao,
+          tx.usdEquivalent,
+          `"${tx.destinationCurrency} ${tx.destinationAmount}"`,
+          tx.settlementRail,
+          tx.status,
+          tx.settledAt || tx.createdAt,
+          `"${(tx.memoText || "").replace(/"/g, '""')}"`,
+        ].join(",")
+      ),
+    ].join("\n");
+
+    const blob = new Blob([rows], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `AeroSettle_All_Receipts_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const exportReceiptsJson = () => {
+    const blob = new Blob(
+      [
+        JSON.stringify(
           {
-            description: invLineDesc,
-            skuOrPartNum: "AV-LINE-001",
-            quantity: invLineQty,
-            unit: invLineUnit,
-            unitPrice: invLinePrice,
+            company: data?.company.legalName,
+            exportedAt: new Date().toISOString(),
+            totalRecords: filteredReceipts.length,
+            receipts: filteredReceipts,
           },
-        ],
-      }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      showToast(json.error || "Failed to create invoice.", "error");
-      return;
-    }
-    setShowCreateInvoiceModal(false);
-    await fetchPlatformData();
-    showToast(
-      `Created invoice ${json.invoice.invoiceNumber} (${json.invoice.currency} ${json.invoice.totalAmount}).`,
-      "success"
+          null,
+          2
+        ),
+      ],
+      { type: "application/json" }
     );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `AeroSettle_All_Receipts_${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
-
-  const filteredTransactions = useMemo(() => {
-    if (!data) return [];
-    return data.transactions.filter((t) => {
-      if (txCurrencyFilter !== "ALL" && t.destinationCurrency !== txCurrencyFilter)
-        return false;
-      if (txCountryFilter !== "ALL" && t.recipientCountry !== txCountryFilter)
-        return false;
-      if (txStatusFilter !== "ALL" && t.status !== txStatusFilter) return false;
-      if (txRailFilter !== "ALL" && t.settlementRail !== txRailFilter)
-        return false;
-      if (
-        txMinAmount &&
-        Number(t.usdEquivalent) < Number(txMinAmount)
-      ) {
-        return false;
-      }
-      if (txSearch.trim()) {
-        const q = txSearch.toLowerCase();
-        const match =
-          t.transactionReference.toLowerCase().includes(q) ||
-          t.paymentReference.toLowerCase().includes(q) ||
-          t.recipientName.toLowerCase().includes(q) ||
-          t.airportIcao.toLowerCase().includes(q) ||
-          (t.invoiceNumber || "").toLowerCase().includes(q) ||
-          (t.simulationTraceId || "").toLowerCase().includes(q);
-        if (!match) return false;
-      }
-      return true;
-    });
-  }, [
-    data,
-    txCurrencyFilter,
-    txCountryFilter,
-    txStatusFilter,
-    txRailFilter,
-    txMinAmount,
-    txSearch,
-  ]);
 
   if (loading || !data) {
     return (
-      <div className="min-h-screen bg-[#0a1929] text-white flex flex-col items-center justify-center p-6">
-        <div className="w-12 h-12 rounded-xl bg-blue-600/20 border border-blue-400/40 flex items-center justify-center mb-4 animate-pulse">
-          <Plane className="w-6 h-6 text-blue-400" />
+      <div className="min-h-screen flex items-center justify-center bg-[#e5e5ea]">
+        <div className="w-full sm:w-[420px] h-screen sm:h-[820px] bg-[#F2F2F7] sm:rounded-[44px] sm:border-[8px] sm:border-[#1c1c1e] flex flex-col items-center justify-center p-8 shadow-2xl">
+          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-violet-600 to-[#007AFF] flex items-center justify-center shadow-lg mb-4 animate-pulse">
+            <Plane className="w-7 h-7 text-white" />
+          </div>
+          <p className="text-[17px] font-semibold text-slate-900">
+            AeroSettle
+          </p>
+          <p className="text-[13px] text-slate-500 mt-1">
+            Loading your aviation wallet...
+          </p>
         </div>
-        <h1 className="text-lg font-bold tracking-tight">
-          AEROSETTLE — Global Aviation Payment & Settlement Platform
-        </h1>
-        <p className="text-xs text-slate-400 mt-1 font-mono">
-          Initializing XRPL Service Layer, Multi-Currency Treasury & Aviation
-          Supplier Ledger...
-        </p>
       </div>
     );
   }
 
-  const navItems: Array<{
-    id: NavSectionId;
-    label: string;
-    subtitle: string;
-    group: "OPERATIONS" | "COUNTERPARTIES" | "TREASURY_GOVERNANCE";
-    icon: React.ComponentType<{ className?: string }>;
-    badge?: string | number;
-  }> = [
-    {
-      id: "dashboard",
-      label: "Executive Dashboard",
-      subtitle: "Fleet settlement overview & KPIs",
-      group: "OPERATIONS",
-      icon: LayoutDashboard,
-    },
-    {
-      id: "payments",
-      label: "Payments & Approvals",
-      subtitle: "Initiate & authorize supplier payouts",
-      group: "OPERATIONS",
-      icon: Send,
-      badge: data.kpis.pendingPaymentsCount || undefined,
-    },
-    {
-      id: "settlement",
-      label: "International Settlement",
-      subtitle: "XRPL corridors, FX quotes & tx verifier",
-      group: "OPERATIONS",
-      icon: Globe2,
-      badge: "XRPL",
-    },
-    {
-      id: "beneficiaries",
-      label: "Beneficiaries & Suppliers",
-      subtitle: "Verified fuel, MRO & AOG counterparties",
-      group: "COUNTERPARTIES",
-      icon: Building2,
-      badge: data.beneficiaries.length,
-    },
-    {
-      id: "invoices",
-      label: "Aviation Invoices",
-      subtitle: "3-way invoice match & reconciliation",
-      group: "COUNTERPARTIES",
-      icon: FileText,
-      badge: data.invoices.filter((i) => i.status !== "PAID").length,
-    },
-    {
-      id: "treasury",
-      label: "Multi-Currency Treasury",
-      subtitle: "Linked banks & non-custodial XRPL",
-      group: "TREASURY_GOVERNANCE",
-      icon: Landmark,
-    },
-    {
-      id: "transactions",
-      label: "Transaction History",
-      subtitle: "Immutable audit ledger & CSV exports",
-      group: "TREASURY_GOVERNANCE",
-      icon: History,
-    },
-    {
-      id: "analytics",
-      label: "Analytics & Reporting",
-      subtitle: "Corridor velocity & FX spread savings",
-      group: "TREASURY_GOVERNANCE",
-      icon: BarChart3,
-    },
-    {
-      id: "settings",
-      label: "Settings & Governance",
-      subtitle: "Dual-control policies, RBAC & audit log",
-      group: "TREASURY_GOVERNANCE",
-      icon: Settings,
-    },
-  ];
-
-  const activeNavItem =
-    navItems.find((item) => item.id === activeTab) || navItems[0];
-
-  const navGroups: Array<{
-    key: "OPERATIONS" | "COUNTERPARTIES" | "TREASURY_GOVERNANCE";
-    title: string;
-  }> = [
-    { key: "OPERATIONS", title: "Core Operations" },
-    { key: "COUNTERPARTIES", title: "Suppliers & Billing" },
-    { key: "TREASURY_GOVERNANCE", title: "Treasury & Governance" },
-  ];
+  const primaryWalletAddr =
+    data.wallets?.[0]?.classicAddress || "rAtlasGlobalTreasury9921XRPkL8mN2";
 
   return (
-    <div className="min-h-screen flex bg-slate-100 text-slate-900 relative">
-      {/* Mobile Backdrop Overlay */}
-      {isMobileNavOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-sm md:hidden"
-          onClick={() => setIsMobileNavOpen(false)}
-        />
-      )}
-
-      {/* Left Enterprise Dark-Navy Navigation Panel */}
-      <aside
-        aria-label="Primary Navigation Panel"
-        className={`fixed md:sticky top-0 left-0 z-50 h-screen bg-[#0a1929] text-white flex flex-col justify-between shrink-0 border-r border-slate-800 transition-all duration-200 overflow-y-auto ${
-          isSidebarCollapsed ? "w-72 md:w-20" : "w-72"
-        } ${
-          isMobileNavOpen
-            ? "translate-x-0 shadow-2xl"
-            : "-translate-x-full md:translate-x-0"
-        }`}
-      >
-        <div>
-          {/* Brand Logo & Collapse Control */}
-          <div className="p-4 border-b border-slate-800/90 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center shadow-inner shrink-0">
-                <Plane className="w-5 h-5 text-white" />
-              </div>
-              {!isSidebarCollapsed && (
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-base tracking-tight truncate">
-                      AEROSETTLE
-                    </span>
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-400/30">
-                      XRPL
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-400 truncate">
-                    Aviation Payment & Settlement OS
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {/* Desktop Collapse Button */}
-            <button
-              type="button"
-              onClick={() => setIsSidebarCollapsed((prev) => !prev)}
-              title={
-                isSidebarCollapsed
-                  ? "Expand left navigation panel"
-                  : "Collapse left navigation panel"
-              }
-              className="hidden md:inline-flex p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 transition shrink-0"
-            >
-              {isSidebarCollapsed ? (
-                <PanelLeftOpen className="w-4 h-4" />
-              ) : (
-                <PanelLeftClose className="w-4 h-4" />
-              )}
-            </button>
-
-            {/* Mobile Close Drawer Button */}
-            <button
-              type="button"
-              onClick={() => setIsMobileNavOpen(false)}
-              className="md:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80"
-              aria-label="Close navigation menu"
-            >
-              <X className="w-5 h-5" />
-            </button>
+    <div className="min-h-screen w-full flex items-center justify-center sm:py-6 sm:px-4 bg-gradient-to-b from-[#e5e5ea] to-[#d1d1d6]">
+      {/* iPhone App Shell */}
+      <div className="relative w-full sm:max-w-[430px] min-h-screen sm:min-h-[820px] sm:max-h-[880px] bg-[#F2F2F7] sm:rounded-[46px] sm:border-[9px] sm:border-[#1c1c1e] sm:shadow-[0_30px_80px_-15px_rgba(0,0,0,0.35)] flex flex-col overflow-hidden">
+        {/* Desktop iPhone Dynamic Island & Status Bar */}
+        <div className="hidden sm:flex items-center justify-between px-7 pt-3 pb-1 bg-[#F2F2F7]/90 backdrop-blur-xl z-20 shrink-0">
+          <span className="text-[13px] font-semibold tracking-tight text-slate-900">
+            9:41
+          </span>
+          <div className="w-28 h-7 rounded-full bg-black flex items-center justify-center gap-1.5 px-3">
+            <span className="w-2 h-2 rounded-full bg-emerald-400" />
+            <span className="text-[10px] font-medium text-white/90 tracking-tight">
+              AeroSettle
+            </span>
           </div>
-
-          {/* Active Airline Entity Card */}
-          {!isSidebarCollapsed && (
-            <div className="px-4 py-3.5 border-b border-slate-800/80 bg-[#102a43]/70">
-              <div className="flex items-center justify-between text-[11px] text-slate-300">
-                <span className="font-mono uppercase">
-                  ICAO: {data.company.icaoCode} • HUB:{" "}
-                  {data.company.primaryHubAirport}
-                </span>
-                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/30 font-mono text-[10px]">
-                  DEMO
-                </span>
-              </div>
-              <div className="text-xs font-semibold text-white mt-1 truncate">
-                {data.company.legalName}
-              </div>
-              <button
-                onClick={() => setIsAuthOnboardingOpen(true)}
-                className="mt-2 text-[11px] text-blue-400 hover:text-blue-300 underline flex items-center gap-1"
-              >
-                Entity Onboarding / Auth MFA
-                <ChevronRight className="w-3 h-3" />
-              </button>
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-800">
+            <span>5G</span>
+            <div className="w-5 h-2.5 rounded-[3px] border border-slate-800 p-[1px] flex items-center">
+              <div className="w-full h-full bg-slate-900 rounded-[1px]" />
             </div>
-          )}
-
-          {/* Grouped Left Navigation Options */}
-          <nav className="p-3 space-y-4">
-            {navGroups.map((grp) => {
-              const items = navItems.filter((i) => i.group === grp.key);
-              return (
-                <div key={grp.key} className="space-y-1">
-                  {!isSidebarCollapsed && (
-                    <div className="px-3 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-400 font-semibold">
-                      {grp.title}
-                    </div>
-                  )}
-                  {items.map((item) => {
-                    const Icon = item.icon;
-                    const isActive = activeTab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        title={`${item.label} — ${item.subtitle}`}
-                        onClick={() => handleSelectNav(item.id)}
-                        className={`w-full group relative flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition ${
-                          isActive
-                            ? "bg-blue-600 text-white shadow-sm ring-1 ring-blue-400/40"
-                            : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
-                        }`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <Icon
-                            className={`w-4 h-4 shrink-0 ${
-                              isActive
-                                ? "text-white"
-                                : "text-slate-400 group-hover:text-blue-300"
-                            }`}
-                          />
-                          {!isSidebarCollapsed && (
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold leading-tight truncate">
-                                {item.label}
-                              </div>
-                              <div
-                                className={`text-[11px] leading-tight mt-0.5 truncate ${
-                                  isActive
-                                    ? "text-blue-100"
-                                    : "text-slate-400 group-hover:text-slate-300"
-                                }`}
-                              >
-                                {item.subtitle}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                        {!isSidebarCollapsed && item.badge !== undefined && (
-                          <span
-                            className={`ml-2 px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold shrink-0 ${
-                              isActive
-                                ? "bg-white/20 text-white"
-                                : "bg-slate-800 text-slate-300 border border-slate-700"
-                            }`}
-                          >
-                            {item.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              );
-            })}
-          </nav>
+          </div>
         </div>
 
-        {/* Bottom XRPL Status & Role Footer */}
-        <div className="p-3.5 border-t border-slate-800/80 space-y-2.5 text-xs bg-[#071320]">
-          {!isSidebarCollapsed ? (
-            <>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-400 text-[11px]">XRPL Network</span>
-                <span className="font-mono text-[11px] text-blue-400 font-semibold">
-                  {data.xrplNetworkMode}
-                </span>
-              </div>
-              <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
-                <div className="text-[11px] text-slate-400">Signed in as:</div>
-                <div className="font-semibold text-white truncate">
-                  {data.activeUser.fullName}
-                </div>
-                <div className="font-mono text-[10px] text-blue-400 mt-0.5">
-                  Role: {data.activeUser.role}
-                </div>
-              </div>
-            </>
-          ) : (
-            <div
-              className="flex flex-col items-center gap-1 py-1 text-[10px] font-mono text-blue-400"
-              title={`XRPL: ${data.xrplNetworkMode} | Signed in as ${data.activeUser.fullName}`}
-            >
-              <ShieldCheck className="w-4 h-4 text-blue-400" />
-              <span>XRPL</span>
+        {/* Sticky Frosted Header */}
+        <header className="px-5 pt-3 pb-3 bg-[#F2F2F7]/85 backdrop-blur-xl border-b border-black/[0.04] flex items-center justify-between z-10 shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-violet-600 via-indigo-600 to-[#007AFF] flex items-center justify-center shadow-sm">
+              <Plane className="w-4 h-4 text-white" />
             </div>
-          )}
-        </div>
-      </aside>
-
-      {/* Right Main Reading & Workspace Panel */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Executive Bar showing Active Section & Controls */}
-        <header className="bg-white border-b border-slate-200 px-6 py-3.5 flex flex-wrap items-center justify-between gap-4 sticky top-0 z-30 shadow-sm">
-          <div className="flex items-center gap-3 min-w-0">
-            {/* Mobile Hamburger Button */}
-            <button
-              type="button"
-              onClick={() => setIsMobileNavOpen(true)}
-              className="md:hidden p-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100"
-              aria-label="Open left navigation panel"
-            >
-              <Menu className="w-4 h-4" />
-            </button>
-
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-base font-bold text-slate-900 tracking-tight truncate">
-                  {activeNavItem.label}
+            <div>
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-[18px] font-bold tracking-tight text-slate-900">
+                  {activeTab === "home" && "AeroSettle"}
+                  {activeTab === "send" && "Send Money"}
+                  {activeTab === "receive" && "Receive & Record"}
+                  {activeTab === "receipts" && "All Receipts"}
                 </h1>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-900 border border-amber-200">
-                  <AlertTriangle className="w-3 h-3 text-amber-600" />
-                  DEMO DATA
-                </span>
-                <span className="hidden lg:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-mono bg-slate-100 text-slate-700">
-                  1 XRP = $2.45 USD • Dual-Control ≥ $
-                  {Number(data.company.dualControlThresholdUsd).toLocaleString()}
+                <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded-full bg-emerald-100 text-emerald-700">
+                  Demo
                 </span>
               </div>
-              <p className="text-xs text-slate-500 truncate mt-0.5">
-                {activeNavItem.subtitle}
+              <p className="text-[11px] text-slate-500 font-medium">
+                {data.company.tradingName.replace(" (DEMO DATA)", "")} •{" "}
+                {data.company.primaryHubAirport}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            {/* Live RBAC Role Switcher Dropdown */}
-            <div className="flex items-center gap-1.5 text-xs">
-              <UserCheck className="w-4 h-4 text-slate-500" />
-              <span className="text-slate-500 hidden sm:inline">
-                Active Role:
-              </span>
-              <select
-                aria-label="Switch Active User Role"
-                value={data.activeUser.id}
-                onChange={async (e) => {
-                  const res = await fetch("/api/platform", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                      action: "SWITCH_ROLE_USER",
-                      userId: e.target.value,
-                    }),
-                  });
-                  if (res.ok) {
-                    await fetchPlatformData();
-                    showToast("Switched active RBAC user session.", "info");
-                  }
-                }}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 font-semibold text-slate-800 text-xs"
-              >
-                {data.users.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.fullName} ({u.role})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Prominent Send Payment CTA */}
-            <button
-              onClick={() => {
-                setPaymentWizardStep("FORM");
-                handleSelectNav("payments");
-              }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm transition"
-            >
-              <Send className="w-3.5 h-3.5" />
-              Send Payment
-            </button>
-          </div>
+          <button
+            onClick={handleResetDemo}
+            disabled={submitting}
+            title="Reset demo records"
+            className="w-8 h-8 rounded-full bg-white shadow-sm border border-black/5 flex items-center justify-center text-slate-600 hover:text-slate-900 active:scale-95 transition"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${submitting ? "animate-spin" : ""}`} />
+          </button>
         </header>
 
-        {/* Toast Notification Banner */}
-        {toastMsg && (
-          <div
-            className={`mx-6 mt-4 p-3.5 rounded-xl border text-xs font-semibold flex items-center justify-between shadow-sm ${
-              toastMsg.type === "error"
-                ? "bg-red-50 border-red-200 text-red-800"
-                : toastMsg.type === "success"
-                  ? "bg-emerald-50 border-emerald-200 text-emerald-900"
-                  : "bg-blue-50 border-blue-200 text-blue-900"
-            }`}
-          >
-            <span>{toastMsg.text}</span>
-            <button
-              onClick={() => setToastMsg(null)}
-              className="text-xs underline ml-4"
+        {/* Floating iOS Toast */}
+        {toast && (
+          <div className="absolute top-16 left-4 right-4 z-40 pointer-events-none flex justify-center">
+            <div
+              className={`px-4 py-2.5 rounded-full shadow-lg text-[13px] font-semibold flex items-center gap-2 backdrop-blur-xl ${
+                toast.type === "success"
+                  ? "bg-slate-900/90 text-white"
+                  : "bg-rose-600/95 text-white"
+              }`}
             >
-              Close
-            </button>
+              {toast.type === "success" ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              ) : (
+                <X className="w-4 h-4 text-white shrink-0" />
+              )}
+              <span>{toast.text}</span>
+            </div>
           </div>
         )}
 
-        {/* Dynamic Section Body */}
-        <main className="p-6 flex-1 space-y-6 max-w-[1520px] w-full mx-auto">
-          {/* =========================================================
-              SECTION A: EXECUTIVE DASHBOARD
-          ========================================================= */}
-          {activeTab === "dashboard" && (
-            <div className="space-y-6">
-              {/* Top Executive Banner */}
-              <div className="bg-[#0a1929] text-white rounded-xl p-6 border border-slate-800 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono uppercase bg-blue-500/20 text-blue-300 border border-blue-400/30">
-                      Global Fleet Financial Command
-                    </span>
-                    <span className="text-xs text-slate-400 font-mono">
-                      {data.company.legalName} ({data.company.icaoCode})
-                    </span>
-                  </div>
-                  <h1 className="text-2xl font-bold tracking-tight mt-2">
-                    Executive Aviation Settlement Dashboard
-                  </h1>
-                  <p className="text-xs text-slate-300 mt-1 max-w-2xl">
-                    Centralized cross-border treasury and real-time XRPL
-                    settlement across Dubai fuel suppliers (`OMDB`), German MRO
-                    facilities (`EDDF`), Singapore AOG parts (`WSSS`), and
-                    Brazilian ground handling (`SBGR`).
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-3">
-                  <button
-                    onClick={() => setActiveTab("payments")}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition"
-                  >
-                    <Send className="w-4 h-4" />
-                    Send International Payment
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("settlement")}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition"
-                  >
-                    <Globe2 className="w-4 h-4 text-blue-400" />
-                    Inspect XRPL Corridors
-                  </button>
-                </div>
-              </div>
-
-              {/* 8 Executive KPIs */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm">
-                  <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
-                    <span>Total Transaction Volume</span>
-                    <ArrowUpRight className="w-4 h-4 text-blue-600" />
-                  </div>
-                  <div className="text-2xl font-bold text-slate-900 font-mono mt-2">
-                    {formatDecimalCurrency(
-                      DecimalMoney.fromString(data.kpis.totalPaymentsSentUsd)
-                        .add(
-                          DecimalMoney.fromString(
-                            data.kpis.totalPaymentsReceivedUsd
-                          )
-                        )
-                        .toFixed(2),
-                      "USD"
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Combined outbound supplier + inbound codeshare volume
-                  </p>
-                </div>
-
-                <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm">
-                  <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
-                    <span>Total Payments Sent (Outbound)</span>
-                    <Send className="w-4 h-4 text-slate-700" />
-                  </div>
-                  <div className="text-2xl font-bold text-slate-900 font-mono mt-2">
-                    {formatDecimalCurrency(
-                      data.kpis.totalPaymentsSentUsd,
-                      "USD"
-                    )}
-                  </div>
-                  <p className="text-xs text-emerald-700 font-medium mt-1">
-                    {data.kpis.completedPaymentsCount} completed supplier
-                    settlements
-                  </p>
-                </div>
-
-                <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm">
-                  <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
-                    <span>Total Payments Received (Inbound)</span>
-                    <ArrowDownLeft className="w-4 h-4 text-emerald-600" />
-                  </div>
-                  <div className="text-2xl font-bold text-slate-900 font-mono mt-2">
-                    {formatDecimalCurrency(
-                      data.kpis.totalPaymentsReceivedUsd,
-                      "USD"
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Interline clearing & ACMI wet-lease receivables
-                  </p>
-                </div>
-
-                <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm">
-                  <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
-                    <span>Average Settlement Time</span>
-                    <Clock className="w-4 h-4 text-blue-600" />
-                  </div>
-                  <div className="text-2xl font-bold text-blue-700 font-mono mt-2">
-                    {data.kpis.averageSettlementSec} seconds
-                  </div>
-                  <p className="text-xs text-slate-500 mt-1">
-                    3.8s XRPL leg + instant local partner off-ramp
-                  </p>
-                </div>
-
-                <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm">
-                  <span className="text-xs text-slate-500 font-medium">
-                    Pending Approvals & Settlement
+        {/* Scrollable Content Area */}
+        <main className="flex-1 overflow-y-auto px-4 pt-4 pb-28 space-y-5 no-scrollbar">
+          {/* ================= HOME TAB ================= */}
+          {activeTab === "home" && (
+            <>
+              {/* Apple Wallet Style Balance Card */}
+              <div className="rounded-[26px] p-5 text-white bg-gradient-to-br from-[#0f172a] via-[#2e1065] to-[#4c1d95] shadow-lg relative overflow-hidden">
+                <div className="absolute -right-8 -top-8 w-36 h-36 rounded-full bg-white/10 blur-2xl pointer-events-none" />
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] font-medium text-white/75 flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    Aviation Operating Balance
                   </span>
-                  <div className="text-xl font-bold text-amber-700 font-mono mt-1.5">
-                    {data.kpis.pendingPaymentsCount} Active Queue Items
-                  </div>
-                  <button
-                    onClick={() => setActiveTab("payments")}
-                    className="text-xs text-blue-600 font-semibold hover:underline mt-1 inline-block"
-                  >
-                    Review Approval Queue →
-                  </button>
-                </div>
-
-                <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm">
-                  <span className="text-xs text-slate-500 font-medium">
-                    Completed Settlements
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white/15 text-white">
+                    Instant XRPL
                   </span>
-                  <div className="text-xl font-bold text-emerald-700 font-mono mt-1.5">
-                    {data.kpis.completedPaymentsCount} Settled (100% Recon)
-                  </div>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Zero failed on-ledger executions
-                  </p>
                 </div>
 
-                <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm">
-                  <span className="text-xs text-slate-500 font-medium">
-                    Multi-Currency Treasury Exposure
-                  </span>
-                  <div className="text-xl font-bold text-slate-900 font-mono mt-1.5">
-                    {formatDecimalCurrency(data.kpis.totalTreasuryUsd, "USD")}
-                  </div>
-                  <p className="text-xs text-slate-500 mt-1">
-                    USD 55% • XRP 25% • EUR 14% • AED 6%
-                  </p>
-                </div>
+                <p className="text-[34px] font-bold tracking-tight tabular-nums mt-2">
+                  ${formatUsd(data.treasuryAccounts?.[0]?.availableBalance || data.kpis.totalTreasuryUsd)}
+                </p>
 
-                <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm">
-                  <span className="text-xs text-slate-500 font-medium">
-                    Unpaid Aviation Invoices
-                  </span>
-                  <div className="text-xl font-bold text-slate-900 font-mono mt-1.5">
-                    {formatDecimalCurrency(
-                      data.kpis.outstandingPayablesUsd,
-                      "USD"
-                    )}
-                  </div>
-                  <button
-                    onClick={() => setActiveTab("invoices")}
-                    className="text-xs text-blue-600 font-semibold hover:underline mt-1 inline-block"
-                  >
-                    Match & Pay Invoices →
-                  </button>
-                </div>
-              </div>
-
-              {/* Charts Row: Monthly Activity + Currency & Country Distribution */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                {/* Transaction Volume & Monthly Activity Chart */}
-                <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
-                  <div className="flex items-center justify-between mb-4">
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900">
-                        Monthly Aviation Payment Activity & Rail Velocity (DEMO
-                        DATA)
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        Comparison of XRPL Bridge & RLUSD settlements vs.
-                        traditional correspondent wires
-                      </p>
-                    </div>
-                    <span className="text-xs font-mono text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200">
-                      +34.2% QoQ XRPL Adoption
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-6 gap-3 items-end h-48 pt-6 px-2 border-b border-slate-200">
-                    {[
-                      { m: "Jun", xrpl: 58, wire: 25, vol: "$900k" },
-                      { m: "Jul", xrpl: 68, wire: 20, vol: "$1.00M" },
-                      { m: "Aug", xrpl: 76, wire: 18, vol: "$1.10M" },
-                      { m: "Sep", xrpl: 85, wire: 15, vol: "$1.26M" },
-                      { m: "Oct", xrpl: 94, wire: 12, vol: "$1.41M" },
-                      { m: "Nov", xrpl: 88, wire: 10, vol: "$1.18M" },
-                    ].map((bar) => (
-                      <div
-                        key={bar.m}
-                        className="flex flex-col items-center gap-1.5 h-full justify-end"
-                      >
-                        <span className="text-[10px] font-mono text-slate-600 font-semibold">
-                          {bar.vol}
-                        </span>
-                        <div className="w-full max-w-[44px] flex flex-col justify-end rounded-t overflow-hidden">
-                          <div
-                            style={{ height: `${bar.wire}px` }}
-                            className="bg-slate-300 w-full"
-                            title="Traditional Wire"
-                          />
-                          <div
-                            style={{ height: `${bar.xrpl}px` }}
-                            className="bg-blue-600 w-full"
-                            title="XRPL Bridge & RLUSD"
-                          />
-                        </div>
-                        <span className="text-xs font-semibold text-slate-600 pt-1">
-                          {bar.m}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="flex items-center justify-between text-xs text-slate-500 pt-3">
-                    <div className="flex items-center gap-4">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-sm bg-blue-600" />
-                        XRPL Bridge / RLUSD Stablecoin
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-sm bg-slate-300" />
-                        Legacy SWIFT / Correspondent Wire
-                      </span>
-                    </div>
-                    <span className="font-mono">
-                      Avg XRPL Fee: 12 drops (&lt;$0.01)
-                    </span>
-                  </div>
-                </div>
-
-                {/* Payment Distribution by Currency & Country */}
-                <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-5">
+                <div className="grid grid-cols-2 gap-2.5 mt-4 pt-3.5 border-t border-white/15 text-[12px]">
                   <div>
-                    <h3 className="text-sm font-bold text-slate-900">
-                      Distribution by Destination Currency & Hub
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Settled supplier volume by local aviation corridor
+                    <p className="text-white/65">Received</p>
+                    <p className="font-semibold text-emerald-300 tabular-nums mt-0.5">
+                      +${formatUsd(data.kpis.totalPaymentsReceivedUsd)}
                     </p>
                   </div>
-
-                  <div className="space-y-3 text-xs">
-                    {[
-                      {
-                        curr: "GBP (London EGLL Leasing)",
-                        pct: 39,
-                        amt: "£335,035.00",
-                        color: "bg-indigo-600",
-                      },
-                      {
-                        curr: "EUR (Frankfurt EDDF MRO)",
-                        pct: 29,
-                        amt: "€291,000.00",
-                        color: "bg-blue-600",
-                      },
-                      {
-                        curr: "AED (Dubai OMDB Jet Fuel)",
-                        pct: 18,
-                        amt: "AED 682,500.00",
-                        color: "bg-sky-500",
-                      },
-                      {
-                        curr: "SGD (Singapore WSSS AOG Parts)",
-                        pct: 10,
-                        amt: "S$145,200.00",
-                        color: "bg-emerald-600",
-                      },
-                      {
-                        curr: "BRL (São Paulo SBGR Ground)",
-                        pct: 4,
-                        amt: "R$278,250.00",
-                        color: "bg-amber-500",
-                      },
-                    ].map((row) => (
-                      <div key={row.curr} className="space-y-1">
-                        <div className="flex justify-between">
-                          <span className="font-medium text-slate-800">
-                            {row.curr}
-                          </span>
-                          <span className="font-mono font-semibold text-slate-900">
-                            {row.amt} ({row.pct}%)
-                          </span>
-                        </div>
-                        <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                          <div
-                            style={{ width: `${row.pct}%` }}
-                            className={`h-full ${row.color}`}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Recent Transactions & Activity Feed */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
-                  <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900">
-                        Recent International Aviation Settlements
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        Click any settlement to view its confirmation receipt &
-                        XRPL payload
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => setActiveTab("transactions")}
-                      className="text-xs font-semibold text-blue-600 hover:underline"
-                    >
-                      View Full Ledger →
-                    </button>
-                  </div>
-
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
-                          <th className="py-3 px-4">Reference & Station</th>
-                          <th className="py-3 px-4">Supplier Counterparty</th>
-                          <th className="py-3 px-4">Rail & Classification</th>
-                          <th className="py-3 px-4 text-right">
-                            Settled Amount
-                          </th>
-                          <th className="py-3 px-4 text-right">Action</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200">
-                        {data.payments.slice(0, 5).map((p) => (
-                          <tr key={p.id} className="hover:bg-slate-50">
-                            <td className="py-3.5 px-4">
-                              <div className="font-mono font-bold text-slate-900">
-                                {p.paymentReference}
-                              </div>
-                              <div className="text-[11px] text-slate-500 font-mono">
-                                ICAO: {p.airportIcao} • Tail:{" "}
-                                {p.aircraftTailNumber}
-                              </div>
-                            </td>
-                            <td className="py-3.5 px-4">
-                              <div className="font-semibold text-slate-900">
-                                {p.beneficiaryName}
-                              </div>
-                              <div className="text-[11px] text-slate-500">
-                                {p.beneficiaryCountry} •{" "}
-                                {p.beneficiaryCategory.replace(/_/g, " ")}
-                              </div>
-                            </td>
-                            <td className="py-3.5 px-4">
-                              <span className="font-mono font-semibold text-blue-700 block">
-                                {p.settlementRail}
-                              </span>
-                              <span className="text-[11px] text-slate-500">
-                                {p.status} ({p.executionClassification})
-                              </span>
-                            </td>
-                            <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900">
-                              {formatDecimalCurrency(
-                                p.destinationAmount,
-                                p.destinationCurrency
-                              )}
-                              <div className="text-[11px] font-normal text-slate-500">
-                                (${Number(p.usdEquivalent).toLocaleString()}{" "}
-                                USD)
-                              </div>
-                            </td>
-                            <td className="py-3.5 px-4 text-right">
-                              <button
-                                onClick={() =>
-                                  setSelectedConfirmationPayment(p)
-                                }
-                                className="px-2.5 py-1 rounded border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold"
-                              >
-                                Inspect
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                {/* Live Operational Activity Feed */}
-                <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between">
                   <div>
-                    <h3 className="text-sm font-bold text-slate-900 mb-1">
-                      Real-Time Treasury & Compliance Feed
-                    </h3>
-                    <p className="text-xs text-slate-500 mb-4">
-                      Recent alerts, invoice matches, and audit events
-                    </p>
-                    <div className="space-y-3 text-xs">
-                      {data.notifications.map((n) => (
-                        <div
-                          key={n.id}
-                          className={`p-3 rounded-lg border ${
-                            n.severity === "ACTION_REQUIRED"
-                              ? "bg-amber-50/70 border-amber-200"
-                              : n.severity === "WARNING"
-                                ? "bg-red-50/70 border-red-200"
-                                : "bg-slate-50 border-slate-200"
-                          }`}
-                        >
-                          <div className="font-bold text-slate-900">
-                            {n.title}
-                          </div>
-                          <p className="text-slate-600 mt-0.5">{n.message}</p>
-                          {n.linkTab && (
-                            <button
-                              onClick={() =>
-                                setActiveTab(n.linkTab as NavSectionId)
-                              }
-                              className="text-blue-600 font-semibold hover:underline mt-1.5 inline-block"
-                            >
-                              Open Module →
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* =========================================================
-              SECTION B: PAYMENTS & APPROVAL QUEUE
-          ========================================================= */}
-          {activeTab === "payments" && (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                {/* Left 2 Columns: Create & Review Payment Wizard */}
-                <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
-                  <div className="flex items-center justify-between border-b border-slate-200 pb-4 mb-5">
-                    <div>
-                      <span className="text-xs font-mono uppercase text-blue-600 font-semibold">
-                        Modular Aviation Settlement Builder
-                      </span>
-                      <h2 className="text-lg font-bold text-slate-900">
-                        {paymentWizardStep === "FORM"
-                          ? "Step 1: Configure International Supplier Payment"
-                          : "Step 2: Review FX Quote, Governance & Submit"}
-                      </h2>
-                    </div>
-                    <div className="flex items-center gap-2 text-xs font-semibold">
-                      <span
-                        className={`px-2.5 py-1 rounded ${
-                          paymentWizardStep === "FORM"
-                            ? "bg-blue-600 text-white"
-                            : "bg-slate-100 text-slate-600"
-                        }`}
-                      >
-                        1. Configure
-                      </span>
-                      <span
-                        className={`px-2.5 py-1 rounded ${
-                          paymentWizardStep === "REVIEW"
-                            ? "bg-blue-600 text-white"
-                            : "bg-slate-100 text-slate-600"
-                        }`}
-                      >
-                        2. Review & Confirm
-                      </span>
-                    </div>
-                  </div>
-
-                  {paymentWizardStep === "FORM" ? (
-                    <div className="space-y-4 text-xs">
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div>
-                          <label className="block font-semibold text-slate-700 mb-1">
-                            Select Verified Aviation Beneficiary
-                          </label>
-                          <select
-                            aria-label="Select Verified Aviation Beneficiary"
-                            value={payBeneficiaryId}
-                            onChange={(e) =>
-                              handleSelectBeneficiaryForPayment(e.target.value)
-                            }
-                            className="w-full px-3 py-2.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900"
-                          >
-                            {data.beneficiaries.map((b) => (
-                              <option key={b.id} value={b.id}>
-                                {b.tradingName} ({b.airportIcao} •{" "}
-                                {b.defaultCurrency} • {b.verificationStatus})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block font-semibold text-slate-700 mb-1">
-                            Link to Unpaid Supplier Invoice (Optional 3-Way
-                            Match)
-                          </label>
-                          <select
-                            aria-label="Link to Unpaid Supplier Invoice"
-                            value={payInvoiceId}
-                            onChange={(e) => {
-                              const id = e.target.value;
-                              setPayInvoiceId(id);
-                              const inv = data.invoices.find(
-                                (i) => i.id === id
-                              );
-                              if (inv) {
-                                handleLaunchPayInvoice(inv);
-                              } else {
-                                setPayInvoiceNumber("");
-                              }
-                            }}
-                            className="w-full px-3 py-2.5 rounded-lg border border-slate-300 bg-white text-slate-900"
-                          >
-                            <option value="">
-                              -- Direct Payment (No Linked Invoice) --
-                            </option>
-                            {data.invoices
-                              .filter((i) => i.status !== "PAID")
-                              .map((inv) => (
-                                <option key={inv.id} value={inv.id}>
-                                  {inv.invoiceNumber} — {inv.beneficiaryName} (
-                                  {inv.currency} {inv.totalAmount} / $
-                                  {inv.usdEquivalent} USD)
-                                </option>
-                              ))}
-                          </select>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <div>
-                          <label className="block font-semibold text-slate-700 mb-1">
-                            Payment Amount (Source)
-                          </label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            value={payAmount}
-                            onChange={(e) => setPayAmount(e.target.value)}
-                            className="w-full px-3 py-2.5 rounded-lg border border-slate-300 font-mono text-sm font-bold text-slate-900"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block font-semibold text-slate-700 mb-1">
-                            Source Currency
-                          </label>
-                          <select
-                            aria-label="Source Currency"
-                            value={paySourceCurrency}
-                            onChange={(e) =>
-                              setPaySourceCurrency(e.target.value)
-                            }
-                            className="w-full px-3 py-2.5 rounded-lg border border-slate-300 bg-white font-mono font-semibold text-slate-900"
-                          >
-                            <option value="USD">USD — US Dollar</option>
-                            <option value="EUR">EUR — Euro</option>
-                            <option value="GBP">GBP — British Pound</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block font-semibold text-slate-700 mb-1">
-                            Destination Currency
-                          </label>
-                          <select
-                            aria-label="Destination Currency"
-                            value={payDestCurrency}
-                            onChange={(e) => setPayDestCurrency(e.target.value)}
-                            className="w-full px-3 py-2.5 rounded-lg border border-slate-300 bg-white font-mono font-semibold text-slate-900"
-                          >
-                            <option value="AED">AED — UAE Dirham (OMDB)</option>
-                            <option value="EUR">EUR — Euro (EDDF)</option>
-                            <option value="SGD">
-                              SGD — Singapore Dollar (WSSS)
-                            </option>
-                            <option value="BRL">
-                              BRL — Brazilian Real (SBGR)
-                            </option>
-                            <option value="GBP">
-                              GBP — British Pound (EGLL)
-                            </option>
-                            <option value="USD">USD — US Dollar</option>
-                            <option value="KZT">
-                              KZT — Kazakhstani Tenge (Unsupported on XRPL)
-                            </option>
-                          </select>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <div>
-                          <label className="block font-semibold text-slate-700 mb-1">
-                            Payment Method / Rail Adapter
-                          </label>
-                          <select
-                            aria-label="Payment Method / Rail Adapter"
-                            value={payRail}
-                            onChange={(e) =>
-                              setPayRail(e.target.value as SettlementRail)
-                            }
-                            className="w-full px-3 py-2.5 rounded-lg border border-slate-300 bg-white font-semibold text-blue-700"
-                          >
-                            <option value="XRPL_BRIDGE">
-                              XRPL Bridge (XRP ODL + Local Off-Ramp)
-                            </option>
-                            <option value="RLUSD_STABLECOIN">
-                              RLUSD Regulated Stablecoin Rail
-                            </option>
-                            <option value="SWIFT_GPI">
-                              SWIFT gpi International Wire
-                            </option>
-                            <option value="SEPA_INSTANT">
-                              SEPA Instant (EUR Corridor)
-                            </option>
-                            <option value="FEDWIRE">
-                              Fedwire (USD Domestic)
-                            </option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block font-semibold text-slate-700 mb-1">
-                            Aircraft Tail Number
-                          </label>
-                          <input
-                            type="text"
-                            value={payTailNumber}
-                            onChange={(e) => setPayTailNumber(e.target.value)}
-                            className="w-full px-3 py-2.5 rounded-lg border border-slate-300 font-mono text-slate-900"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block font-semibold text-slate-700 mb-1">
-                            Airport Station (ICAO)
-                          </label>
-                          <input
-                            type="text"
-                            maxLength={4}
-                            value={payAirportIcao}
-                            onChange={(e) =>
-                              setPayAirportIcao(e.target.value.toUpperCase())
-                            }
-                            className="w-full px-3 py-2.5 rounded-lg border border-slate-300 font-mono text-slate-900"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block font-semibold text-slate-700 mb-1">
-                          Payment Reference & Aviation Memo (Encoded into XRPL
-                          Hex MemoData)
-                        </label>
-                        <input
-                          type="text"
-                          value={payMemo}
-                          onChange={(e) => setPayMemo(e.target.value)}
-                          className="w-full px-3 py-2 rounded-lg border border-slate-300 text-slate-900"
-                        />
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200">
-                        <button
-                          type="button"
-                          disabled={submittingPayment}
-                          onClick={() =>
-                            handleExecuteCreatePayment({ saveAsDraft: true })
-                          }
-                          className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-100 font-semibold"
-                        >
-                          Save as Draft
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPaymentWizardStep("REVIEW")}
-                          className="px-5 py-2.5 rounded-lg bg-[#0a1929] text-white hover:bg-slate-800 font-semibold transition"
-                        >
-                          Review Transaction Details →
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    /* STEP 2: PAYMENT REVIEW & SUBMISSION */
-                    <div className="space-y-4 text-xs">
-                      <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                        <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                          <span className="font-bold text-slate-900 text-sm">
-                            Pre-Submission Settlement Review
-                          </span>
-                          <span className="font-mono text-blue-700 font-semibold">
-                            Rail: {payRail}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                          <div>
-                            <span className="text-slate-500 block">
-                              Source Debit
-                            </span>
-                            <span className="font-mono text-sm font-bold text-slate-900">
-                              {formatDecimalCurrency(
-                                payAmount,
-                                paySourceCurrency
-                              )}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-slate-500 block">
-                              Estimated Beneficiary Credit
-                            </span>
-                            <span className="font-mono text-sm font-bold text-blue-700">
-                              {liveQuote
-                                ? formatDecimalCurrency(
-                                    liveQuote.destinationAmount,
-                                    payDestCurrency
-                                  )
-                                : "Calculating..."}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-slate-500 block">
-                              Total Network + Platform Fee
-                            </span>
-                            <span className="font-mono font-semibold text-slate-900">
-                              ${liveQuote?.totalFeeUsd || "15.01"} USD
-                            </span>
-                          </div>
-                        </div>
-
-                        {liveQuote?.bridgeXrpUnits && (
-                          <div className="p-3 rounded bg-blue-50/70 border border-blue-200 text-blue-950 font-mono">
-                            XRPL Bridge Path: {paySourceCurrency} →{" "}
-                            <strong>{liveQuote.bridgeXrpUnits} XRP</strong>{" "}
-                            (12 drops fee) → {payDestCurrency} via{" "}
-                            {liveQuote.offRampPartner}
-                          </div>
-                        )}
-
-                        <div className="p-3 rounded bg-amber-50 border border-amber-200 text-amber-900">
-                          <strong>Dual-Control Policy Check:</strong>{" "}
-                          {Number(payAmount) >=
-                          Number(data.company.dualControlThresholdUsd)
-                            ? `Amount exceeds $${Number(
-                                data.company.dualControlThresholdUsd
-                              ).toLocaleString()} USD threshold. You may queue for dual-control approval or, if authorized (${
-                                data.activeUser.role
-                              }), execute immediate settlement.`
-                            : "Within single-operator authorization limit."}
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                        <button
-                          type="button"
-                          onClick={() => setPaymentWizardStep("FORM")}
-                          className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-100 font-semibold"
-                        >
-                          ← Back to Edit
-                        </button>
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            disabled={submittingPayment}
-                            onClick={() =>
-                              handleExecuteCreatePayment({
-                                forceImmediateAuthorizedExecution: false,
-                              })
-                            }
-                            className="px-4 py-2.5 rounded-lg border border-blue-600 text-blue-700 hover:bg-blue-50 font-semibold"
-                          >
-                            Submit to Approval Queue
-                          </button>
-                          <button
-                            type="button"
-                            disabled={submittingPayment}
-                            onClick={() =>
-                              handleExecuteCreatePayment({
-                                forceImmediateAuthorizedExecution: true,
-                              })
-                            }
-                            className="px-5 py-2.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 font-semibold shadow-sm"
-                          >
-                            {submittingPayment
-                              ? "Executing Settlement..."
-                              : "Authorize & Settle Immediately"}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Right Column: Live Exchange Rate & XRPL Corridor Quote Card */}
-                <div className="bg-[#0a1929] text-white rounded-xl p-6 border border-slate-800 flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-mono uppercase text-blue-400 font-semibold">
-                        Real-Time FX & XRPL Quote Engine
-                      </span>
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-[10px] font-mono text-slate-300">
-                        {liveQuote?.quoteReference || "LIVE"}
-                      </span>
-                    </div>
-                    <h3 className="text-base font-bold mt-2">
-                      {paySourceCurrency} → {payDestCurrency} Conversion Quote
-                    </h3>
-
-                    {liveQuote ? (
-                      <div className="mt-4 space-y-3 text-xs">
-                        <div className="p-3.5 rounded-lg bg-slate-900 border border-slate-800 space-y-2">
-                          <div className="flex justify-between">
-                            <span className="text-slate-400">
-                              Mid-Market FX Rate
-                            </span>
-                            <span className="font-mono">
-                              1 {paySourceCurrency} = {liveQuote.midMarketRate}{" "}
-                              {payDestCurrency}
-                            </span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className="text-slate-400">
-                              Applied Corridor Rate ({liveQuote.corridorSpreadBps}{" "}
-                              bps)
-                            </span>
-                            <span className="font-mono font-bold text-blue-400">
-                              1 {paySourceCurrency} = {liveQuote.appliedRate}{" "}
-                              {payDestCurrency}
-                            </span>
-                          </div>
-                          {liveQuote.bridgeXrpUnits && (
-                            <div className="flex justify-between">
-                              <span className="text-slate-400">
-                                XRP Bridge Liquidity Leg
-                              </span>
-                              <span className="font-mono text-emerald-400">
-                                {liveQuote.bridgeXrpUnits} XRP
-                              </span>
-                            </div>
-                          )}
-                          <div className="flex justify-between">
-                            <span className="text-slate-400">
-                              Total Estimated Fee
-                            </span>
-                            <span className="font-mono">
-                              ${liveQuote.totalFeeUsd} USD
-                            </span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className="text-slate-400">
-                              Estimated Settlement Time
-                            </span>
-                            <span className="font-mono font-semibold text-emerald-400">
-                              {liveQuote.estimatedTimeSec < 120
-                                ? `~${liveQuote.estimatedTimeSec} seconds`
-                                : `~${Math.round(liveQuote.estimatedTimeSec / 3600)} hours`}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800 text-[11px] text-slate-300">
-                          <strong className="text-white block mb-0.5">
-                            Downstream Clearing Partner:
-                          </strong>
-                          {liveQuote.offRampPartner}
-                          <p className="text-slate-400 mt-1">
-                            {liveQuote.corridorNotes}
-                          </p>
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="text-xs text-slate-400 mt-4">
-                        Enter an amount to retrieve a live corridor quote.
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="pt-4 border-t border-slate-800 text-[11px] text-slate-400">
-                    Execution Mode:{" "}
-                    <strong className="text-amber-300">
-                      {data.xrplNetworkMode}
-                    </strong>
-                  </div>
-                </div>
-              </div>
-
-              {/* Payment Statuses & Approval Queue Table */}
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
-                <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900">
-                      Payment Lifecycle Tracker & Dual-Control Approval Queue
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Supports statuses: Draft, Awaiting Approval, Processing,
-                      Pending Settlement, Completed, Failed, Cancelled.
+                    <p className="text-white/65">Sent</p>
+                    <p className="font-semibold text-white tabular-nums mt-0.5">
+                      ${formatUsd(data.kpis.totalPaymentsSentUsd)}
                     </p>
                   </div>
                 </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
-                        <th className="py-3 px-4">Payment Ref</th>
-                        <th className="py-3 px-4">Beneficiary & Hub</th>
-                        <th className="py-3 px-4">Source → Destination</th>
-                        <th className="py-3 px-4">Rail & Classification</th>
-                        <th className="py-3 px-4">Payment Status</th>
-                        <th className="py-3 px-4 text-right">
-                          Workflow Actions
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {data.payments.map((p) => (
-                        <tr key={p.id} className="hover:bg-slate-50">
-                          <td className="py-4 px-4">
-                            <div className="font-mono font-bold text-slate-900">
-                              {p.paymentReference}
-                            </div>
-                            <div className="text-[11px] text-slate-500">
-                              Tail: {p.aircraftTailNumber || "N/A"} • Inv:{" "}
-                              {p.invoiceNumber || "Direct"}
-                            </div>
-                          </td>
-                          <td className="py-4 px-4">
-                            <div className="font-semibold text-slate-900">
-                              {p.beneficiaryName}
-                            </div>
-                            <div className="text-[11px] text-slate-500">
-                              {p.airportIcao} ({p.beneficiaryCountry})
-                            </div>
-                          </td>
-                          <td className="py-4 px-4 font-mono">
-                            <div className="font-bold text-slate-900">
-                              {formatDecimalCurrency(
-                                p.destinationAmount,
-                                p.destinationCurrency
-                              )}
-                            </div>
-                            <div className="text-[11px] text-slate-500">
-                              from{" "}
-                              {formatDecimalCurrency(
-                                p.sourceAmount,
-                                p.sourceCurrency
-                              )}{" "}
-                              @ {p.exchangeRate}
-                            </div>
-                          </td>
-                          <td className="py-4 px-4">
-                            <div className="font-mono font-semibold text-blue-700 mb-1">
-                              {p.settlementRail}
-                            </div>
-                            <ExecutionClassificationBadge
-                              classification={p.executionClassification}
-                            />
-                          </td>
-                          <td className="py-4 px-4">
-                            <span
-                              className={`inline-block px-2.5 py-1 rounded-full font-mono text-[11px] font-semibold ${
-                                p.status === "COMPLETED"
-                                  ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                                  : p.status === "AWAITING_APPROVAL"
-                                    ? "bg-amber-50 text-amber-800 border border-amber-200"
-                                    : p.status === "PENDING_SETTLEMENT"
-                                      ? "bg-blue-50 text-blue-800 border border-blue-200"
-                                      : p.status === "CANCELLED" ||
-                                          p.status === "FAILED"
-                                        ? "bg-red-50 text-red-800 border border-red-200"
-                                        : "bg-slate-100 text-slate-700"
-                              }`}
-                            >
-                              {p.status}
-                            </span>
-                          </td>
-                          <td className="py-4 px-4 text-right space-x-2 whitespace-nowrap">
-                            {p.status === "AWAITING_APPROVAL" && (
-                              <>
-                                <button
-                                  onClick={() =>
-                                    handleApproveOrRejectPayment(
-                                      p.id,
-                                      "APPROVED"
-                                    )
-                                  }
-                                  className="px-2.5 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700 font-semibold"
-                                >
-                                  Approve & Settle
-                                </button>
-                                <button
-                                  onClick={() =>
-                                    handleApproveOrRejectPayment(
-                                      p.id,
-                                      "REJECTED"
-                                    )
-                                  }
-                                  className="px-2.5 py-1 rounded border border-red-300 text-red-700 hover:bg-red-50 font-semibold"
-                                >
-                                  Reject
-                                </button>
-                              </>
-                            )}
-                            {p.status === "PENDING_SETTLEMENT" && (
-                              <button
-                                onClick={() =>
-                                  handleCompletePendingSettlement(p.id)
-                                }
-                                className="px-2.5 py-1 rounded bg-blue-600 text-white hover:bg-blue-700 font-semibold"
-                              >
-                                Confirm Off-Ramp
-                              </button>
-                            )}
-                            <button
-                              onClick={() => setSelectedConfirmationPayment(p)}
-                              className="px-2.5 py-1 rounded border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold"
-                            >
-                              Confirmation Details
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
               </div>
-            </div>
-          )}
 
-          {/* =========================================================
-              SECTION C: INTERNATIONAL SETTLEMENT
-          ========================================================= */}
-          {activeTab === "settlement" && (
-            <InternationalSettlementView
-              corridors={data.corridors}
-              xrplNetworkMode={data.xrplNetworkMode}
-              wallets={data.wallets}
-              onSwitchNetwork={async (mode) => {
-                await fetch("/api/platform", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    action: "SWITCH_XRPL_NETWORK",
-                    networkMode: mode,
-                  }),
-                });
-                await fetchPlatformData();
-                showToast(`Switched XRPL service layer to ${mode}.`, "info");
-              }}
-              onLaunchCorridorPayment={handleLaunchCorridorPayment}
-            />
-          )}
+              {/* Zelle-Style Big Quick Actions */}
+              <div className="grid grid-cols-3 gap-3">
+                <button
+                  onClick={() => {
+                    setSentSuccessTx(null);
+                    setActiveTab("send");
+                  }}
+                  className="bg-white rounded-[22px] py-4 px-2 flex flex-col items-center gap-2 shadow-sm border border-black/[0.04] active:scale-[0.97] transition"
+                >
+                  <div className="w-12 h-12 rounded-full bg-gradient-to-br from-violet-600 to-indigo-600 text-white flex items-center justify-center shadow-sm">
+                    <ArrowUpRight className="w-6 h-6" />
+                  </div>
+                  <span className="text-[13px] font-semibold text-slate-900">
+                    Send
+                  </span>
+                </button>
 
-          {/* =========================================================
-              SECTION D: BENEFICIARIES AND SUPPLIERS
-          ========================================================= */}
-          {activeTab === "beneficiaries" && (
-            <div className="space-y-6">
-              <div className="bg-white rounded-xl border border-slate-200 p-6 flex flex-wrap items-center justify-between gap-4 shadow-sm">
-                <div>
-                  <h2 className="text-xl font-bold text-slate-900">
-                    International Aviation Beneficiaries & Verified Suppliers
+                <button
+                  onClick={() => setActiveTab("receive")}
+                  className="bg-white rounded-[22px] py-4 px-2 flex flex-col items-center gap-2 shadow-sm border border-black/[0.04] active:scale-[0.97] transition"
+                >
+                  <div className="w-12 h-12 rounded-full bg-[#007AFF] text-white flex items-center justify-center shadow-sm">
+                    <ArrowDownLeft className="w-6 h-6" />
+                  </div>
+                  <span className="text-[13px] font-semibold text-slate-900">
+                    Receive
+                  </span>
+                </button>
+
+                <button
+                  onClick={() => setActiveTab("receipts")}
+                  className="bg-white rounded-[22px] py-4 px-2 flex flex-col items-center gap-2 shadow-sm border border-black/[0.04] active:scale-[0.97] transition"
+                >
+                  <div className="w-12 h-12 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-sm">
+                    <Receipt className="w-5 h-5" />
+                  </div>
+                  <span className="text-[13px] font-semibold text-slate-900">
+                    Receipts
+                  </span>
+                </button>
+              </div>
+
+              {/* Quick Send Contacts Carousel */}
+              <div>
+                <div className="flex items-center justify-between px-1 mb-2.5">
+                  <h2 className="text-[15px] font-bold text-slate-900">
+                    Quick Send
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Manage fuel uplift providers, EASA/FAA MRO facilities, AOG
-                    parts distributors, and ground handling counterparties.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3 text-xs">
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-                    <input
-                      type="text"
-                      placeholder="Search supplier, ICAO, country..."
-                      value={supplierSearch}
-                      onChange={(e) => setSupplierSearch(e.target.value)}
-                      className="pl-8 pr-3 py-2 rounded-lg border border-slate-300 text-slate-900"
-                    />
-                  </div>
-                  <select
-                    aria-label="Filter Suppliers by Category"
-                    value={supplierCategoryFilter}
-                    onChange={(e) => setSupplierCategoryFilter(e.target.value)}
-                    className="px-3 py-2 rounded-lg border border-slate-300 bg-white font-semibold text-slate-800"
-                  >
-                    <option value="ALL">All Aviation Categories</option>
-                    <option value="FUEL_SUPPLIER">Aviation Fuel Suppliers</option>
-                    <option value="MRO_FACILITY">MRO Overhaul Facilities</option>
-                    <option value="PARTS_DISTRIBUTOR">
-                      Aircraft Parts Distributors
-                    </option>
-                    <option value="GROUND_HANDLING">
-                      Airport Ground Handling
-                    </option>
-                    <option value="AIRCRAFT_LEASING">Aircraft Lessors</option>
-                  </select>
-                  <button
-                    onClick={() => setShowAddSupplierModal(true)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0a1929] text-white font-semibold hover:bg-slate-800 transition"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Add Aviation Beneficiary
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {data.beneficiaries
-                  .filter((b) => {
-                    if (
-                      supplierCategoryFilter !== "ALL" &&
-                      b.category !== supplierCategoryFilter
-                    )
-                      return false;
-                    if (supplierSearch.trim()) {
-                      const q = supplierSearch.toLowerCase();
-                      return (
-                        b.tradingName.toLowerCase().includes(q) ||
-                        b.legalName.toLowerCase().includes(q) ||
-                        b.countryName.toLowerCase().includes(q) ||
-                        b.airportIcao.toLowerCase().includes(q)
-                      );
-                    }
-                    return true;
-                  })
-                  .map((b) => (
-                    <div
-                      key={b.id}
-                      className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between space-y-4"
-                    >
-                      <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="px-2 py-0.5 rounded font-mono text-[10px] font-bold bg-slate-100 text-slate-800">
-                            {b.category.replace(/_/g, " ")} • {b.airportIcao}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                              b.verificationStatus === "VERIFIED"
-                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                : "bg-amber-50 text-amber-800 border border-amber-200"
-                            }`}
-                          >
-                            {b.verificationStatus} • {b.sanctionsStatus}
-                          </span>
-                        </div>
-
-                        <h3 className="text-base font-bold text-slate-900 mt-2">
-                          {b.tradingName}
-                        </h3>
-                        <p className="text-xs text-slate-500">
-                          {b.legalName} — {b.city}, {b.countryName}
-                        </p>
-
-                        <div className="mt-3 pt-3 border-t border-slate-100 space-y-1.5 text-xs">
-                          <div className="flex justify-between">
-                            <span className="text-slate-500">
-                              Settlement Currency
-                            </span>
-                            <span className="font-mono font-bold text-slate-900">
-                              {b.defaultCurrency}
-                            </span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className="text-slate-500">
-                              Bank / IBAN
-                            </span>
-                            <span className="font-mono text-slate-700 truncate max-w-[180px]">
-                              {b.ibanOrAccount}
-                            </span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className="text-slate-500">
-                              XRPL Destination
-                            </span>
-                            <span className="font-mono text-blue-700 truncate max-w-[180px]">
-                              {b.xrplDestinationAddr || "Not Configured"}
-                            </span>
-                          </div>
-                          {(b.supplierProfile.faaEasaCertNumber ||
-                            b.supplierProfile.iataFuelCode) && (
-                            <div className="flex justify-between">
-                              <span className="text-slate-500">
-                                Aviation Cert / Code
-                              </span>
-                              <span className="font-mono text-slate-800">
-                                {b.supplierProfile.faaEasaCertNumber ||
-                                  b.supplierProfile.iataFuelCode}
-                              </span>
-                            </div>
-                          )}
-                          <div className="flex justify-between">
-                            <span className="text-slate-500">
-                              Lifetime Settled Volume
-                            </span>
-                            <span className="font-mono font-semibold text-slate-900">
-                              {formatDecimalCurrency(
-                                b.supplierProfile.lifetimeVolumeUsd,
-                                "USD"
-                              )}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 text-xs">
-                        <button
-                          onClick={() => setSelectedBeneficiaryDetail(b)}
-                          className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold"
-                        >
-                          Profile & History
-                        </button>
-                        <button
-                          onClick={() => {
-                            handleSelectBeneficiaryForPayment(b.id);
-                            setActiveTab("payments");
-                          }}
-                          className="px-3.5 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 font-semibold"
-                        >
-                          Pay Supplier →
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-              </div>
-
-              {/* Beneficiary Detail Drawer / Modal */}
-              {selectedBeneficiaryDetail && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-                  <div className="bg-white rounded-xl border border-slate-200 max-w-2xl w-full p-6 space-y-4">
-                    <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-                      <div>
-                        <h3 className="text-base font-bold text-slate-900">
-                          {selectedBeneficiaryDetail.tradingName}
-                        </h3>
-                        <p className="text-xs text-slate-500">
-                          {selectedBeneficiaryDetail.legalName} •{" "}
-                          {selectedBeneficiaryDetail.city},{" "}
-                          {selectedBeneficiaryDetail.countryName} (
-                          {selectedBeneficiaryDetail.airportIcao})
-                        </p>
-                      </div>
-                      <button
-                        onClick={() => setSelectedBeneficiaryDetail(null)}
-                        className="text-xs font-semibold text-slate-500 hover:text-slate-900"
-                      >
-                        Close ✕
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-4 rounded-lg border border-slate-200">
-                      <div>
-                        <span className="text-slate-500 block">
-                          Bank & SWIFT BIC
-                        </span>
-                        <span className="font-semibold text-slate-900">
-                          {selectedBeneficiaryDetail.bankName} (
-                          {selectedBeneficiaryDetail.swiftBic})
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 block">
-                          Account / IBAN
-                        </span>
-                        <span className="font-mono font-semibold text-slate-900">
-                          {selectedBeneficiaryDetail.ibanOrAccount}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 block">
-                          XRPL Address & Destination Tag
-                        </span>
-                        <span className="font-mono text-blue-700">
-                          {selectedBeneficiaryDetail.xrplDestinationAddr ||
-                            "None"}{" "}
-                          (Tag:{" "}
-                          {selectedBeneficiaryDetail.xrplDestinationTag ||
-                            "N/A"}
-                          )
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 block">
-                          Contact Treasury Desk
-                        </span>
-                        <span className="font-semibold text-slate-900">
-                          {selectedBeneficiaryDetail.contactName} •{" "}
-                          {selectedBeneficiaryDetail.contactEmail}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="text-xs">
-                      <h4 className="font-bold text-slate-800 mb-2">
-                        Supplier Settlement History
-                      </h4>
-                      <div className="space-y-2 max-h-48 overflow-y-auto">
-                        {data.payments
-                          .filter(
-                            (p) =>
-                              p.beneficiaryId === selectedBeneficiaryDetail.id
-                          )
-                          .map((p) => (
-                            <div
-                              key={p.id}
-                              className="p-2.5 rounded border border-slate-200 flex items-center justify-between"
-                            >
-                              <div>
-                                <span className="font-mono font-bold">
-                                  {p.paymentReference}
-                                </span>{" "}
-                                — {p.memoText}
-                              </div>
-                              <span className="font-mono font-semibold text-blue-700">
-                                {formatDecimalCurrency(
-                                  p.destinationAmount,
-                                  p.destinationCurrency
-                                )}{" "}
-                                ({p.status})
-                              </span>
-                            </div>
-                          ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Add Supplier Modal */}
-              {showAddSupplierModal && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-                  <div className="bg-white rounded-xl border border-slate-200 max-w-lg w-full p-6">
-                    <h3 className="text-base font-bold text-slate-900 mb-1">
-                      Onboard International Aviation Supplier
-                    </h3>
-                    <p className="text-xs text-slate-500 mb-4">
-                      Includes automated OFAC/EU sanctions screening & XRPL
-                      classic r-address validation.
-                    </p>
-                    <form
-                      onSubmit={handleAddBeneficiary}
-                      className="space-y-3 text-xs"
-                    >
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block font-semibold mb-1">
-                            Legal Corporate Name
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            placeholder="e.g. Zurich AeroTechnik AG"
-                            value={newSupLegalName}
-                            onChange={(e) => setNewSupLegalName(e.target.value)}
-                            className="w-full px-3 py-2 rounded border border-slate-300"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-semibold mb-1">
-                            Trading Name
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            placeholder="e.g. Zurich MRO Services"
-                            value={newSupTradingName}
-                            onChange={(e) =>
-                              setNewSupTradingName(e.target.value)
-                            }
-                            className="w-full px-3 py-2 rounded border border-slate-300"
-                          />
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-3 gap-3">
-                        <div>
-                          <label className="block font-semibold mb-1">
-                            Airport ICAO
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            maxLength={4}
-                            value={newSupIcao}
-                            onChange={(e) =>
-                              setNewSupIcao(e.target.value.toUpperCase())
-                            }
-                            className="w-full px-3 py-2 rounded border border-slate-300 font-mono"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-semibold mb-1">
-                            Category
-                          </label>
-                          <select
-                            aria-label="Supplier Category"
-                            value={newSupCategory}
-                            onChange={(e) =>
-                              setNewSupCategory(
-                                e.target.value as AviationCategory
-                              )
-                            }
-                            className="w-full px-2 py-2 rounded border border-slate-300 bg-white"
-                          >
-                            <option value="FUEL_SUPPLIER">Fuel Supplier</option>
-                            <option value="MRO_FACILITY">MRO Facility</option>
-                            <option value="PARTS_DISTRIBUTOR">
-                              Parts Distributor
-                            </option>
-                            <option value="GROUND_HANDLING">
-                              Ground Handling
-                            </option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block font-semibold mb-1">
-                            Currency
-                          </label>
-                          <select
-                            aria-label="Supplier Default Currency"
-                            value={newSupCurrency}
-                            onChange={(e) => setNewSupCurrency(e.target.value)}
-                            className="w-full px-2 py-2 rounded border border-slate-300 bg-white font-mono"
-                          >
-                            <option value="AED">AED</option>
-                            <option value="EUR">EUR</option>
-                            <option value="SGD">SGD</option>
-                            <option value="BRL">BRL</option>
-                            <option value="GBP">GBP</option>
-                            <option value="USD">USD</option>
-                          </select>
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block font-semibold mb-1">
-                            Country Name
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={newSupCountryName}
-                            onChange={(e) =>
-                              setNewSupCountryName(e.target.value)
-                            }
-                            className="w-full px-3 py-2 rounded border border-slate-300"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-semibold mb-1">
-                            City
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={newSupCity}
-                            onChange={(e) => setNewSupCity(e.target.value)}
-                            className="w-full px-3 py-2 rounded border border-slate-300"
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block font-semibold mb-1">
-                          XRPL Destination Classic Address (Optional)
-                        </label>
-                        <input
-                          type="text"
-                          value={newSupXrplAddr}
-                          onChange={(e) => setNewSupXrplAddr(e.target.value)}
-                          className="w-full px-3 py-2 rounded border border-slate-300 font-mono"
-                        />
-                      </div>
-                      <div className="flex justify-end gap-2 pt-3">
-                        <button
-                          type="button"
-                          onClick={() => setShowAddSupplierModal(false)}
-                          className="px-4 py-2 rounded border border-slate-300"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="submit"
-                          className="px-4 py-2 rounded bg-blue-600 text-white font-semibold"
-                        >
-                          Verify & Save Supplier
-                        </button>
-                      </div>
-                    </form>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* =========================================================
-              SECTION E: INVOICES
-          ========================================================= */}
-          {activeTab === "invoices" && (
-            <div className="space-y-6">
-              <div className="bg-white rounded-xl border border-slate-200 p-6 flex flex-wrap items-center justify-between gap-4 shadow-sm">
-                <div>
-                  <h2 className="text-xl font-bold text-slate-900">
-                    Aviation Supplier Invoices & 3-Way Reconciliation
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Create invoices, verify line-item fuel uplift & MRO work
-                    orders, and match directly to XRPL or bank settlements.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3 text-xs">
-                  {["ALL", "OUTSTANDING", "OVERDUE", "PENDING_APPROVAL", "PAID"].map(
-                    (st) => (
-                      <button
-                        key={st}
-                        onClick={() => setInvoiceStatusFilter(st)}
-                        className={`px-3 py-1.5 rounded-lg font-semibold transition ${
-                          invoiceStatusFilter === st
-                            ? "bg-[#0a1929] text-white"
-                            : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                        }`}
-                      >
-                        {st.replace(/_/g, " ")}
-                      </button>
-                    )
-                  )}
-                  <button
-                    onClick={() => setShowCreateInvoiceModal(true)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700 transition"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Create / Upload Invoice
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-4">
-                {data.invoices
-                  .filter(
-                    (i) =>
-                      invoiceStatusFilter === "ALL" ||
-                      i.status === invoiceStatusFilter
-                  )
-                  .map((inv) => (
-                    <div
-                      key={inv.id}
-                      className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-bold text-base text-slate-900">
-                              {inv.invoiceNumber}
-                            </span>
-                            <span
-                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
-                                inv.status === "PAID"
-                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                  : inv.status === "OVERDUE"
-                                    ? "bg-red-50 text-red-700 border border-red-200"
-                                    : "bg-amber-50 text-amber-800 border border-amber-200"
-                              }`}
-                            >
-                              {inv.status}
-                            </span>
-                            <span className="text-xs font-mono text-slate-500">
-                              Station: {inv.airportIcao} • Aircraft:{" "}
-                              {inv.aircraftTailNumber}
-                            </span>
-                          </div>
-                          <p className="text-xs text-slate-600 mt-1">
-                            Supplier: <strong>{inv.beneficiaryName}</strong> (
-                            {inv.beneficiaryCountry}) • Due: {inv.dueDate} •
-                            Document: <span className="font-mono">{inv.documentFileName}</span>
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-4">
-                          <div className="text-right">
-                            <div className="text-lg font-bold font-mono text-slate-900">
-                              {formatDecimalCurrency(
-                                inv.totalAmount,
-                                inv.currency
-                              )}
-                            </div>
-                            <div className="text-xs font-mono text-slate-500">
-                              USD Eq: ${Number(inv.usdEquivalent).toLocaleString()}
-                            </div>
-                          </div>
-
-                          {inv.status !== "PAID" ? (
-                            <button
-                              onClick={() => handleLaunchPayInvoice(inv)}
-                              className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition"
-                            >
-                              Pay & Reconcile →
-                            </button>
-                          ) : (
-                            <span className="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-mono font-semibold">
-                              Matched ✓
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Line Items Table */}
-                      <div className="bg-slate-50 rounded-lg border border-slate-200 overflow-hidden text-xs">
-                        <table className="w-full text-left border-collapse">
-                          <thead>
-                            <tr className="border-b border-slate-200 text-slate-500 text-[11px] uppercase">
-                              <th className="py-2 px-3">Part / SKU</th>
-                              <th className="py-2 px-3">Line Item Description</th>
-                              <th className="py-2 px-3 text-right">Quantity</th>
-                              <th className="py-2 px-3 text-right">Unit Price</th>
-                              <th className="py-2 px-3 text-right">Line Total</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-200">
-                            {inv.lineItems.map((li) => (
-                              <tr key={li.id}>
-                                <td className="py-2 px-3 font-mono text-slate-700">
-                                  {li.skuOrPartNum || "AV-ITEM"}
-                                </td>
-                                <td className="py-2 px-3 font-medium text-slate-900">
-                                  {li.description}
-                                </td>
-                                <td className="py-2 px-3 text-right font-mono">
-                                  {Number(li.quantity).toLocaleString()} {li.unit}
-                                </td>
-                                <td className="py-2 px-3 text-right font-mono">
-                                  {li.unitPrice} {inv.currency}
-                                </td>
-                                <td className="py-2 px-3 text-right font-mono font-semibold text-slate-900">
-                                  {formatDecimalCurrency(
-                                    li.lineTotal,
-                                    inv.currency
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  ))}
-              </div>
-
-              {/* Create Invoice Modal */}
-              {showCreateInvoiceModal && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-                  <div className="bg-white rounded-xl border border-slate-200 max-w-lg w-full p-6">
-                    <h3 className="text-base font-bold text-slate-900 mb-1">
-                      Create & Upload Aviation Supplier Invoice
-                    </h3>
-                    <p className="text-xs text-slate-500 mb-4">
-                      Computes exact fixed-point decimal totals and SHA-256
-                      document integrity hash.
-                    </p>
-                    <form
-                      onSubmit={handleCreateInvoice}
-                      className="space-y-3 text-xs"
-                    >
-                      <div>
-                        <label className="block font-semibold mb-1">
-                          Assign Supplier Beneficiary
-                        </label>
-                        <select
-                          aria-label="Assign Supplier Beneficiary"
-                          value={invBeneficiaryId}
-                          onChange={(e) => {
-                            setInvBeneficiaryId(e.target.value);
-                            const b = data.beneficiaries.find(
-                              (x) => x.id === e.target.value
-                            );
-                            if (b) setInvCurrency(b.defaultCurrency);
-                          }}
-                          className="w-full px-3 py-2 rounded border border-slate-300 bg-white"
-                        >
-                          {data.beneficiaries.map((b) => (
-                            <option key={b.id} value={b.id}>
-                              {b.tradingName} ({b.defaultCurrency})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="grid grid-cols-3 gap-3">
-                        <div>
-                          <label className="block font-semibold mb-1">
-                            Invoice Number
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={invNumber}
-                            onChange={(e) => setInvNumber(e.target.value)}
-                            className="w-full px-3 py-2 rounded border border-slate-300 font-mono"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-semibold mb-1">
-                            Currency
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={invCurrency}
-                            onChange={(e) =>
-                              setInvCurrency(e.target.value.toUpperCase())
-                            }
-                            className="w-full px-3 py-2 rounded border border-slate-300 font-mono"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-semibold mb-1">
-                            Due Date
-                          </label>
-                          <input
-                            type="date"
-                            required
-                            value={invDueDate}
-                            onChange={(e) => setInvDueDate(e.target.value)}
-                            className="w-full px-3 py-2 rounded border border-slate-300"
-                          />
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block font-semibold mb-1">
-                            Aircraft Tail Number
-                          </label>
-                          <input
-                            type="text"
-                            value={invTailNumber}
-                            onChange={(e) => setInvTailNumber(e.target.value)}
-                            className="w-full px-3 py-2 rounded border border-slate-300 font-mono"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-semibold mb-1">
-                            Uploaded PDF Document Filename
-                          </label>
-                          <input
-                            type="text"
-                            value={invDocName}
-                            onChange={(e) => setInvDocName(e.target.value)}
-                            className="w-full px-3 py-2 rounded border border-slate-300 font-mono"
-                          />
-                        </div>
-                      </div>
-                      <div className="p-3 rounded bg-slate-50 border border-slate-200 space-y-2">
-                        <div className="font-bold text-slate-800">
-                          Line Item #1
-                        </div>
-                        <input
-                          type="text"
-                          required
-                          value={invLineDesc}
-                          onChange={(e) => setInvLineDesc(e.target.value)}
-                          placeholder="Line Item Description"
-                          className="w-full px-3 py-1.5 rounded border border-slate-300 bg-white"
-                        />
-                        <div className="grid grid-cols-3 gap-2">
-                          <input
-                            type="number"
-                            required
-                            value={invLineQty}
-                            onChange={(e) => setInvLineQty(e.target.value)}
-                            placeholder="Qty"
-                            className="px-2 py-1.5 rounded border border-slate-300 bg-white font-mono"
-                          />
-                          <input
-                            type="text"
-                            required
-                            value={invLineUnit}
-                            onChange={(e) => setInvLineUnit(e.target.value)}
-                            placeholder="Unit"
-                            className="px-2 py-1.5 rounded border border-slate-300 bg-white font-mono"
-                          />
-                          <input
-                            type="number"
-                            step="0.01"
-                            required
-                            value={invLinePrice}
-                            onChange={(e) => setInvLinePrice(e.target.value)}
-                            placeholder="Unit Price"
-                            className="px-2 py-1.5 rounded border border-slate-300 bg-white font-mono"
-                          />
-                        </div>
-                      </div>
-                      <div className="flex justify-end gap-2 pt-2">
-                        <button
-                          type="button"
-                          onClick={() => setShowCreateInvoiceModal(false)}
-                          className="px-4 py-2 rounded border border-slate-300"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="submit"
-                          className="px-4 py-2 rounded bg-blue-600 text-white font-semibold"
-                        >
-                          Register Invoice
-                        </button>
-                      </div>
-                    </form>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* =========================================================
-              SECTION F: TREASURY
-          ========================================================= */}
-          {activeTab === "treasury" && (
-            <TreasuryOverviewView
-              accounts={data.treasuryAccounts}
-              wallets={data.wallets}
-              totalTreasuryUsd={data.kpis.totalTreasuryUsd}
-              xrplNetworkMode={data.xrplNetworkMode}
-            />
-          )}
-
-          {/* =========================================================
-              SECTION G: TRANSACTION HISTORY
-          ========================================================= */}
-          {activeTab === "transactions" && (
-            <div className="space-y-6">
-              <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-4 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div>
-                    <h2 className="text-xl font-bold text-slate-900">
-                      Searchable Aviation Transaction Ledger
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Immutable settlement records with XRPL simulation traces,
-                      on-chain hashes, FX rates, and downloadable audit reports.
-                    </p>
-                  </div>
                   <button
                     onClick={() => {
-                      const headers = [
-                        "TxRef",
-                        "PaymentRef",
-                        "Recipient",
-                        "Country",
-                        "SourceAmount",
-                        "SourceCurr",
-                        "DestAmount",
-                        "DestCurr",
-                        "FXRate",
-                        "FeeUSD",
-                        "Rail",
-                        "Classification",
-                        "XRPLHashOrSimTrace",
-                        "Timestamp",
-                      ];
-                      const rows = filteredTransactions.map((t) => [
-                        t.transactionReference,
-                        t.paymentReference,
-                        `"${t.recipientName}"`,
-                        `"${t.recipientCountry}"`,
-                        t.sourceAmount,
-                        t.sourceCurrency,
-                        t.destinationAmount,
-                        t.destinationCurrency,
-                        t.exchangeRate,
-                        t.feeAmountUsd,
-                        t.settlementRail,
-                        t.executionClassification,
-                        t.xrplTxHash ||
-                          t.simulationTraceId ||
-                          t.externalBankRef ||
-                          "N/A",
-                        t.createdAt,
-                      ]);
-                      const csv = [
-                        headers.join(","),
-                        ...rows.map((r) => r.join(",")),
-                      ].join("\n");
-                      const blob = new Blob([csv], { type: "text/csv" });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement("a");
-                      a.href = url;
-                      a.download = "AeroSettle_Filtered_Transactions.csv";
-                      a.click();
-                      URL.revokeObjectURL(url);
+                      setShowAddContact(true);
+                      setActiveTab("send");
                     }}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0a1929] text-white text-xs font-semibold hover:bg-slate-800 transition"
+                    className="text-[13px] font-semibold text-[#007AFF] flex items-center gap-0.5"
                   >
-                    <Download className="w-4 h-4" />
-                    Download Filtered Ledger (CSV)
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Partner
                   </button>
                 </div>
 
-                {/* Multi-Dimension Filters */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs pt-2">
-                  <input
-                    type="text"
-                    placeholder="Search ref, beneficiary, ICAO..."
-                    value={txSearch}
-                    onChange={(e) => setTxSearch(e.target.value)}
-                    className="px-3 py-2 rounded-lg border border-slate-300 text-slate-900"
-                  />
-                  <select
-                    aria-label="Filter by Destination Currency"
-                    value={txCurrencyFilter}
-                    onChange={(e) => setTxCurrencyFilter(e.target.value)}
-                    className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-800"
-                  >
-                    <option value="ALL">All Currencies</option>
-                    <option value="AED">AED (UAE)</option>
-                    <option value="EUR">EUR (Eurozone)</option>
-                    <option value="SGD">SGD (Singapore)</option>
-                    <option value="BRL">BRL (Brazil)</option>
-                    <option value="GBP">GBP (UK)</option>
-                  </select>
-                  <select
-                    aria-label="Filter by Country"
-                    value={txCountryFilter}
-                    onChange={(e) => setTxCountryFilter(e.target.value)}
-                    className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-800"
-                  >
-                    <option value="ALL">All Countries</option>
-                    <option value="United Arab Emirates">
-                      United Arab Emirates
-                    </option>
-                    <option value="Germany">Germany</option>
-                    <option value="Singapore">Singapore</option>
-                    <option value="Brazil">Brazil</option>
-                    <option value="United Kingdom">United Kingdom</option>
-                  </select>
-                  <select
-                    aria-label="Filter by Payment Method"
-                    value={txRailFilter}
-                    onChange={(e) => setTxRailFilter(e.target.value)}
-                    className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-800"
-                  >
-                    <option value="ALL">All Payment Rails</option>
-                    <option value="XRPL_BRIDGE">XRPL Bridge</option>
-                    <option value="RLUSD_STABLECOIN">RLUSD Stablecoin</option>
-                    <option value="SWIFT_GPI">SWIFT gpi</option>
-                  </select>
-                  <select
-                    aria-label="Filter by Status"
-                    value={txStatusFilter}
-                    onChange={(e) => setTxStatusFilter(e.target.value)}
-                    className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-800"
-                  >
-                    <option value="ALL">All Statuses</option>
-                    <option value="COMPLETED">Completed</option>
-                    <option value="PENDING_SETTLEMENT">
-                      Pending Settlement
-                    </option>
-                  </select>
-                  <input
-                    type="number"
-                    placeholder="Min Amount (USD)"
-                    value={txMinAmount}
-                    onChange={(e) => setTxMinAmount(e.target.value)}
-                    className="px-3 py-2 rounded-lg border border-slate-300 font-mono text-slate-900"
-                  />
+                <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+                  {data.beneficiaries
+                    .filter((b) => b.sanctionsStatus === "CLEARED")
+                    .map((ben, idx) => (
+                      <button
+                        key={ben.id}
+                        onClick={() => handleQuickSendTo(ben.id)}
+                        className="shrink-0 w-[76px] flex flex-col items-center gap-1.5 group active:scale-95 transition"
+                      >
+                        <div
+                          className={`w-14 h-14 rounded-full flex items-center justify-center font-bold text-[15px] shadow-sm border border-black/5 ${
+                            AVATAR_COLORS[idx % AVATAR_COLORS.length]
+                          }`}
+                        >
+                          {getInitials(ben.tradingName)}
+                        </div>
+                        <span className="text-[11px] font-semibold text-slate-800 truncate w-full text-center">
+                          {ben.tradingName.split(" ")[0]}
+                        </span>
+                        <span className="text-[10px] font-medium text-slate-400 -mt-1">
+                          {ben.airportIcao}
+                        </span>
+                      </button>
+                    ))}
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
-                        <th className="py-3 px-4">Tx Reference & Date</th>
-                        <th className="py-3 px-4">Sender → Recipient</th>
-                        <th className="py-3 px-4">Amounts & FX Rate</th>
-                        <th className="py-3 px-4">Payment Rail & Fee</th>
-                        <th className="py-3 px-4">
-                          XRPL Hash / Simulation Trace
-                        </th>
-                        <th className="py-3 px-4 text-right">Details</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {filteredTransactions.map((t) => {
-                        const linkedPayment = data.payments.find(
-                          (p) => p.id === t.paymentId
-                        );
-                        return (
-                          <tr key={t.id} className="hover:bg-slate-50">
-                            <td className="py-4 px-4">
-                              <div className="font-mono font-bold text-slate-900">
-                                {t.transactionReference}
-                              </div>
-                              <div className="text-[11px] text-slate-500">
-                                {new Date(t.createdAt).toLocaleString()}
-                              </div>
-                            </td>
-                            <td className="py-4 px-4">
-                              <div className="font-semibold text-slate-900">
-                                {t.recipientName}
-                              </div>
-                              <div className="text-[11px] text-slate-500">
-                                {t.recipientCountry} • Station: {t.airportIcao}{" "}
-                                • Inv: {t.invoiceNumber || "Direct"}
-                              </div>
-                            </td>
-                            <td className="py-4 px-4 font-mono">
-                              <div className="font-bold text-slate-900">
-                                {formatDecimalCurrency(
-                                  t.destinationAmount,
-                                  t.destinationCurrency
-                                )}
-                              </div>
-                              <div className="text-[11px] text-slate-500">
-                                {formatDecimalCurrency(
-                                  t.sourceAmount,
-                                  t.sourceCurrency
-                                )}{" "}
-                                @ {t.exchangeRate}
-                              </div>
-                            </td>
-                            <td className="py-4 px-4">
-                              <div className="font-mono font-semibold text-blue-700">
-                                {t.settlementRail} (${t.feeAmountUsd} fee)
-                              </div>
-                              <div className="mt-1">
-                                <ExecutionClassificationBadge
-                                  classification={t.executionClassification}
-                                />
-                              </div>
-                            </td>
-                            <td className="py-4 px-4 font-mono text-[11px]">
-                              {t.xrplTxHash ? (
-                                <span className="text-emerald-700 font-semibold">
-                                  On-Chain: {t.xrplTxHash.slice(0, 16)}...
-                                </span>
-                              ) : t.simulationTraceId ? (
-                                <span className="text-amber-800">
-                                  Sim Trace: {t.simulationTraceId}
-                                </span>
-                              ) : (
-                                <span className="text-slate-600">
-                                  Ref: {t.externalBankRef || "N/A"}
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-4 px-4 text-right">
-                              {linkedPayment && (
-                                <button
-                                  onClick={() =>
-                                    setSelectedConfirmationPayment(
-                                      linkedPayment
-                                    )
-                                  }
-                                  className="px-3 py-1.5 rounded border border-slate-300 hover:bg-slate-100 text-slate-800 font-semibold"
-                                >
-                                  Inspect Record
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+              {/* Pending Approval Alert (If Any) */}
+              {pendingPayments.length > 0 && (
+                <div className="bg-white rounded-[22px] p-4 shadow-sm border border-amber-200/80 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 text-[12px] font-bold text-amber-700">
+                      <Clock className="w-3.5 h-3.5" />
+                      Waiting for Your Approval
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-400">
+                      {pendingPayments.length} pending
+                    </span>
+                  </div>
+                  {pendingPayments.map((p) => (
+                    <div
+                      key={p.id}
+                      className="flex items-center justify-between gap-3 pt-1"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[14px] font-semibold text-slate-900 truncate">
+                          {p.beneficiaryName}
+                        </p>
+                        <p className="text-[12px] text-slate-500">
+                          ${formatUsd(p.usdEquivalent)} • {p.airportIcao}
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => handleApprovePending(p.id)}
+                        disabled={submitting}
+                        className="shrink-0 px-3.5 py-2 rounded-full bg-violet-600 hover:bg-violet-700 text-white text-[12px] font-semibold active:scale-95 transition"
+                      >
+                        Approve & Pay
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Recent Receipts List */}
+              <div>
+                <div className="flex items-center justify-between px-1 mb-2.5">
+                  <h2 className="text-[15px] font-bold text-slate-900">
+                    Recent Receipts
+                  </h2>
+                  <button
+                    onClick={() => setActiveTab("receipts")}
+                    className="text-[13px] font-semibold text-[#007AFF] flex items-center gap-0.5"
+                  >
+                    See All ({data.transactions.length})
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="bg-white rounded-[24px] overflow-hidden shadow-sm border border-black/[0.04] divide-y divide-slate-100">
+                  {data.transactions.slice(0, 5).map((tx) => {
+                    const isRec = tx.direction === "RECEIVED";
+                    return (
+                      <button
+                        key={tx.id}
+                        onClick={() => setSelectedReceipt(tx)}
+                        className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+                              isRec
+                                ? "bg-emerald-100 text-emerald-600"
+                                : "bg-violet-100 text-violet-700"
+                            }`}
+                          >
+                            {isRec ? (
+                              <ArrowDownLeft className="w-5 h-5" />
+                            ) : (
+                              <ArrowUpRight className="w-5 h-5" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-[14px] font-semibold text-slate-900 truncate">
+                              {isRec ? tx.senderName : tx.recipientName}
+                            </p>
+                            <p className="text-[12px] text-slate-500 truncate">
+                              {isRec ? "Received" : "Sent"} • {tx.airportIcao} •{" "}
+                              {formatShortDate(tx.settledAt || tx.createdAt)}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p
+                            className={`text-[14px] font-bold tabular-nums ${
+                              isRec ? "text-emerald-600" : "text-slate-900"
+                            }`}
+                          >
+                            {isRec ? "+" : "-"}${formatUsd(tx.usdEquivalent)}
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            Receipt
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
+            </>
+          )}
+
+          {/* ================= SEND TAB (ZELLE FLOW) ================= */}
+          {activeTab === "send" && (
+            <>
+              {sentSuccessTx ? (
+                <div className="bg-white rounded-[28px] p-6 text-center shadow-sm border border-black/[0.04] space-y-4">
+                  <div className="w-16 h-16 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center">
+                    <CheckCircle2 className="w-9 h-9" />
+                  </div>
+                  <div>
+                    <h2 className="text-[22px] font-bold text-slate-900">
+                      Money Sent!
+                    </h2>
+                    <p className="text-[14px] text-slate-500 mt-1">
+                      ${formatUsd(sentSuccessTx.usdEquivalent)} sent to{" "}
+                      <span className="font-semibold text-slate-800">
+                        {sentSuccessTx.recipientName}
+                      </span>
+                    </p>
+                    <p className="text-[12px] font-mono text-slate-400 mt-2">
+                      Receipt #{sentSuccessTx.transactionReference}
+                    </p>
+                  </div>
+
+                  <div className="space-y-2.5 pt-2">
+                    <button
+                      onClick={() => setSelectedReceipt(sentSuccessTx)}
+                      className="w-full py-3.5 rounded-2xl bg-[#007AFF] hover:bg-[#0066d6] text-white font-semibold text-[15px] active:scale-[0.98] transition"
+                    >
+                      View & Save Receipt
+                    </button>
+                    <button
+                      onClick={() => setSentSuccessTx(null)}
+                      className="w-full py-3.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-[15px] active:scale-[0.98] transition"
+                    >
+                      Send Another Payment
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleSendPayment} className="space-y-4">
+                  {/* Recipient Picker Card */}
+                  <div className="bg-white rounded-[24px] p-4 shadow-sm border border-black/[0.04] space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[13px] font-bold text-slate-900">
+                        1. Who are you paying?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddContact((v) => !v)}
+                        className="text-[12px] font-semibold text-[#007AFF] flex items-center gap-0.5"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        {showAddContact ? "Cancel" : "New Contact"}
+                      </button>
+                    </div>
+
+                    {showAddContact ? (
+                      <div className="p-3 rounded-2xl bg-[#F2F2F7] space-y-2.5">
+                        <input
+                          type="text"
+                          placeholder="Company or Partner Name"
+                          value={newContactName}
+                          onChange={(e) => setNewContactName(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-white text-[14px] outline-none border border-black/5"
+                        />
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            placeholder="Airport (e.g. KLAX)"
+                            value={newContactAirport}
+                            onChange={(e) =>
+                              setNewContactAirport(e.target.value)
+                            }
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-white text-[14px] uppercase outline-none border border-black/5"
+                          />
+                          <select
+                            value={newContactCurrency}
+                            onChange={(e) =>
+                              setNewContactCurrency(e.target.value)
+                            }
+                            className="w-full px-3 py-2.5 rounded-xl bg-white text-[14px] outline-none border border-black/5"
+                          >
+                            <option value="USD">USD ($)</option>
+                            <option value="EUR">EUR (€)</option>
+                            <option value="GBP">GBP (£)</option>
+                            <option value="AED">AED</option>
+                            <option value="SGD">SGD</option>
+                            <option value="BRL">BRL</option>
+                          </select>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleAddContact}
+                          disabled={submitting}
+                          className="w-full py-2.5 rounded-xl bg-[#007AFF] text-white font-semibold text-[13px]"
+                        >
+                          Save Aviation Contact
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="relative">
+                          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            placeholder="Search airline, fuel, airport..."
+                            value={sendSearch}
+                            onChange={(e) => setSendSearch(e.target.value)}
+                            className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-[#F2F2F7] text-[14px] outline-none placeholder:text-slate-400"
+                          />
+                        </div>
+
+                        <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 -mx-1 px-1">
+                          {filteredContacts.map((b, idx) => {
+                            const isSelected = b.id === selectedRecipientId;
+                            const isCleared = b.sanctionsStatus === "CLEARED";
+                            return (
+                              <button
+                                key={b.id}
+                                type="button"
+                                disabled={!isCleared}
+                                onClick={() => setSelectedRecipientId(b.id)}
+                                className={`w-full py-2.5 px-2 rounded-xl flex items-center justify-between gap-3 text-left transition ${
+                                  isSelected
+                                    ? "bg-violet-50"
+                                    : "hover:bg-slate-50"
+                                } ${!isCleared ? "opacity-50" : ""}`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div
+                                    className={`w-9 h-9 rounded-full flex items-center justify-center text-[12px] font-bold shrink-0 ${
+                                      AVATAR_COLORS[idx % AVATAR_COLORS.length]
+                                    }`}
+                                  >
+                                    {getInitials(b.tradingName)}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <p className="text-[13px] font-semibold text-slate-900 truncate">
+                                      {b.tradingName}
+                                    </p>
+                                    <p className="text-[11px] text-slate-500">
+                                      {b.airportIcao} • {b.city} •{" "}
+                                      {b.defaultCurrency}
+                                    </p>
+                                  </div>
+                                </div>
+                                {isSelected ? (
+                                  <div className="w-6 h-6 rounded-full bg-violet-600 text-white flex items-center justify-center shrink-0">
+                                    <Check className="w-3.5 h-3.5" />
+                                  </div>
+                                ) : !isCleared ? (
+                                  <span className="text-[10px] font-semibold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
+                                    Review
+                                  </span>
+                                ) : null}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Amount Input Card */}
+                  <div className="bg-white rounded-[24px] p-5 shadow-sm border border-black/[0.04] text-center space-y-3">
+                    <span className="text-[13px] font-bold text-slate-900 block text-left">
+                      2. How much? (USD)
+                    </span>
+
+                    <div className="flex items-center justify-center gap-1 py-1">
+                      <span className="text-[32px] font-bold text-slate-400">
+                        $
+                      </span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="1"
+                        value={sendAmount}
+                        onChange={(e) => setSendAmount(e.target.value)}
+                        className="w-48 text-center text-[42px] font-bold tracking-tight text-slate-900 outline-none tabular-nums bg-transparent"
+                        placeholder="0.00"
+                      />
+                    </div>
+
+                    {selectedRecipient && estimatedConverted && (
+                      <p className="text-[13px] font-medium text-violet-700 bg-violet-50 py-1.5 px-3 rounded-full inline-block">
+                        They receive{" "}
+                        {selectedRecipient.defaultCurrency}{" "}
+                        {estimatedConverted}
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap justify-center gap-2 pt-1">
+                      {["5000", "25000", "50000", "100000"].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setSendAmount(preset)}
+                          className={`px-3 py-1.5 rounded-full text-[12px] font-semibold transition ${
+                            sendAmount === preset
+                              ? "bg-slate-900 text-white"
+                              : "bg-[#F2F2F7] text-slate-700 hover:bg-slate-200"
+                          }`}
+                        >
+                          ${Number(preset).toLocaleString()}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Note & Speed */}
+                  <div className="bg-white rounded-[24px] p-4 shadow-sm border border-black/[0.04] space-y-3">
+                    <span className="text-[13px] font-bold text-slate-900 block">
+                      3. Add a note & send
+                    </span>
+
+                    <input
+                      type="text"
+                      placeholder="What's this for? (e.g. Jet Fuel at Dubai)"
+                      value={sendNote}
+                      onChange={(e) => setSendNote(e.target.value)}
+                      className="w-full px-3.5 py-3 rounded-xl bg-[#F2F2F7] text-[14px] outline-none placeholder:text-slate-400"
+                    />
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSendSpeed("INSTANT")}
+                        className={`py-2.5 px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center gap-1.5 border transition ${
+                          sendSpeed === "INSTANT"
+                            ? "bg-violet-50 border-violet-300 text-violet-800"
+                            : "bg-[#F2F2F7] border-transparent text-slate-600"
+                        }`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Instant (~15s)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSendSpeed("WIRE")}
+                        className={`py-2.5 px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center gap-1.5 border transition ${
+                          sendSpeed === "WIRE"
+                            ? "bg-slate-900 border-slate-900 text-white"
+                            : "bg-[#F2F2F7] border-transparent text-slate-600"
+                        }`}
+                      >
+                        Bank Wire
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[12px] text-slate-500 px-1">
+                      <span>Aircraft Tail (optional)</span>
+                      <input
+                        type="text"
+                        value={sendTail}
+                        onChange={(e) => setSendTail(e.target.value)}
+                        className="w-24 text-right font-mono font-semibold text-slate-800 bg-transparent outline-none uppercase"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submitting || !selectedRecipient}
+                    className="w-full py-4 rounded-[22px] bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 disabled:opacity-50 text-white font-bold text-[16px] shadow-md flex items-center justify-center gap-2 active:scale-[0.98] transition"
+                  >
+                    <Send className="w-4 h-4" />
+                    {submitting
+                      ? "Sending..."
+                      : `Send $${formatUsd(sendAmount || 0)}`}
+                  </button>
+                </form>
+              )}
+            </>
+          )}
+
+          {/* ================= RECEIVE TAB ================= */}
+          {activeTab === "receive" && (
+            <div className="space-y-4">
+              {/* Your AeroSettle Receive Tag Card */}
+              <div className="bg-white rounded-[24px] p-5 shadow-sm border border-black/[0.04] space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] font-bold uppercase tracking-wider text-slate-400">
+                    Your AeroSettle Pay Tag
+                  </span>
+                  <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
+                    Ready to Receive
+                  </span>
+                </div>
+
+                <div>
+                  <p className="text-[20px] font-bold text-slate-900">
+                    @atlasglobal • {data.company.primaryHubAirport}
+                  </p>
+                  <p className="text-[12px] text-slate-500 mt-0.5">
+                    Share this tag or address to receive instant aviation
+                    settlements and automatic receipts.
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-2xl bg-[#F2F2F7] flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] text-slate-700 truncate">
+                    {primaryWalletAddr}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(primaryWalletAddr);
+                      setCopiedTag(true);
+                      setTimeout(() => setCopiedTag(false), 1800);
+                    }}
+                    className="shrink-0 px-3 py-1.5 rounded-xl bg-white text-[12px] font-semibold text-[#007AFF] shadow-sm flex items-center gap-1 active:scale-95 transition"
+                  >
+                    {copiedTag ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        Copy
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Record Incoming Payment & Receipt */}
+              <form
+                onSubmit={handleReceivePayment}
+                className="bg-white rounded-[24px] p-5 shadow-sm border border-black/[0.04] space-y-4"
+              >
+                <div>
+                  <h2 className="text-[16px] font-bold text-slate-900">
+                    Receive Payment & Save Receipt
+                  </h2>
+                  <p className="text-[12px] text-slate-500 mt-0.5">
+                    Record an incoming payment from a partner to create an
+                    official receipt in your history.
+                  </p>
+                </div>
+
+                {/* Quick Sender Pills */}
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    "Lufthansa Codeshare",
+                    "Emirates SkyCargo",
+                    "Delta Charter Ops",
+                    "Signature Flight Support",
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setReceiveSender(preset)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${
+                        receiveSender === preset
+                          ? "bg-[#007AFF] text-white"
+                          : "bg-[#F2F2F7] text-slate-700 hover:bg-slate-200"
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="space-y-2.5">
+                  <input
+                    type="text"
+                    placeholder="Who paid you? (Airline, Charter, FBO...)"
+                    value={receiveSender}
+                    onChange={(e) => setReceiveSender(e.target.value)}
+                    className="w-full px-3.5 py-3 rounded-xl bg-[#F2F2F7] text-[14px] outline-none placeholder:text-slate-400"
+                  />
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="1"
+                      placeholder="Amount"
+                      value={receiveAmount}
+                      onChange={(e) => setReceiveAmount(e.target.value)}
+                      className="col-span-2 px-3.5 py-3 rounded-xl bg-[#F2F2F7] text-[16px] font-bold tabular-nums outline-none"
+                    />
+                    <select
+                      value={receiveCurrency}
+                      onChange={(e) => setReceiveCurrency(e.target.value)}
+                      className="px-3 py-3 rounded-xl bg-[#F2F2F7] text-[14px] font-semibold outline-none"
+                    >
+                      <option value="USD">USD</option>
+                      <option value="EUR">EUR</option>
+                      <option value="GBP">GBP</option>
+                      <option value="AED">AED</option>
+                      <option value="SGD">SGD</option>
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      placeholder="Airport (KJFK)"
+                      value={receiveAirport}
+                      onChange={(e) => setReceiveAirport(e.target.value)}
+                      className="px-3.5 py-2.5 rounded-xl bg-[#F2F2F7] text-[13px] uppercase outline-none"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Note (e.g. Charter deposit)"
+                      value={receiveNote}
+                      onChange={(e) => setReceiveNote(e.target.value)}
+                      className="col-span-2 px-3.5 py-2.5 rounded-xl bg-[#F2F2F7] text-[13px] outline-none"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full py-3.5 rounded-2xl bg-[#007AFF] hover:bg-[#0066d6] disabled:opacity-50 text-white font-bold text-[15px] shadow-sm flex items-center justify-center gap-2 active:scale-[0.98] transition"
+                >
+                  <ArrowDownLeft className="w-4 h-4" />
+                  {submitting
+                    ? "Saving Receipt..."
+                    : "Receive Payment & Get Receipt"}
+                </button>
+              </form>
             </div>
           )}
 
-          {/* =========================================================
-              SECTION H: ANALYTICS AND REPORTING
-          ========================================================= */}
-          {activeTab === "analytics" && (
-            <AnalyticsAndReportingView
-              payments={data.payments}
-              transactions={data.transactions}
-              beneficiaries={data.beneficiaries}
-              invoices={data.invoices}
-            />
-          )}
+          {/* ================= RECEIPTS TAB ================= */}
+          {activeTab === "receipts" && (
+            <div className="space-y-4">
+              {/* Search & Segmented Control */}
+              <div className="space-y-3">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Search receipts, partners, airports..."
+                    value={receiptSearch}
+                    onChange={(e) => setReceiptSearch(e.target.value)}
+                    className="w-full pl-9 pr-4 py-2.5 rounded-2xl bg-white text-[14px] shadow-sm border border-black/[0.04] outline-none placeholder:text-slate-400"
+                  />
+                </div>
 
-          {/* =========================================================
-              SECTION I: SETTINGS AND COMPANY MANAGEMENT
-          ========================================================= */}
-          {activeTab === "settings" && (
-            <SettingsAndCompanyView
-              company={data.company}
-              users={data.users}
-              activeUser={data.activeUser}
-              rolePermissions={data.rolePermissions}
-              auditLogs={data.auditLogs}
-              onSwitchUser={async (userId) => {
-                await fetch("/api/platform", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    action: "SWITCH_ROLE_USER",
-                    userId,
-                  }),
-                });
-                await fetchPlatformData();
-                showToast("Switched active RBAC user session.", "info");
-              }}
-              onUpdateSettings={async (payload) => {
-                const res = await fetch("/api/platform", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    action: "UPDATE_COMPANY_SETTINGS",
-                    ...payload,
-                  }),
-                });
-                const json = await res.json();
-                if (!res.ok) {
-                  throw new Error(json.error || "Failed to update settings");
-                }
-                await fetchPlatformData();
-              }}
-            />
+                {/* iOS Segmented Control */}
+                <div className="p-1 rounded-2xl bg-black/[0.06] grid grid-cols-3 gap-1">
+                  {(["ALL", "SENT", "RECEIVED"] as const).map((tab) => (
+                    <button
+                      key={tab}
+                      onClick={() => setReceiptFilter(tab)}
+                      className={`py-1.5 rounded-xl text-[13px] font-semibold transition ${
+                        receiptFilter === tab
+                          ? "bg-white text-slate-900 shadow-sm"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      {tab === "ALL"
+                        ? "All"
+                        : tab === "SENT"
+                          ? "Sent"
+                          : "Received"}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Export All Records Row */}
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[12px] font-semibold text-slate-500">
+                    {filteredReceipts.length} Receipt Record
+                    {filteredReceipts.length === 1 ? "" : "s"}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={exportReceiptsCsv}
+                      className="px-3 py-1.5 rounded-full bg-white text-[12px] font-semibold text-slate-700 shadow-sm border border-black/5 flex items-center gap-1 hover:bg-slate-50"
+                    >
+                      <Download className="w-3 h-3 text-[#007AFF]" />
+                      CSV
+                    </button>
+                    <button
+                      onClick={exportReceiptsJson}
+                      className="px-3 py-1.5 rounded-full bg-white text-[12px] font-semibold text-slate-700 shadow-sm border border-black/5 flex items-center gap-1 hover:bg-slate-50"
+                    >
+                      <Download className="w-3 h-3 text-violet-600" />
+                      JSON
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* All Receipts List */}
+              <div className="bg-white rounded-[24px] overflow-hidden shadow-sm border border-black/[0.04] divide-y divide-slate-100">
+                {filteredReceipts.length === 0 ? (
+                  <div className="p-8 text-center text-[13px] text-slate-500">
+                    No matching receipts found.
+                  </div>
+                ) : (
+                  filteredReceipts.map((tx) => {
+                    const isRec = tx.direction === "RECEIVED";
+                    const isPending = tx.status !== "COMPLETED";
+                    return (
+                      <button
+                        key={tx.id}
+                        onClick={() => setSelectedReceipt(tx)}
+                        className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+                              isPending
+                                ? "bg-amber-100 text-amber-600"
+                                : isRec
+                                  ? "bg-emerald-100 text-emerald-600"
+                                  : "bg-violet-100 text-violet-700"
+                            }`}
+                          >
+                            {isPending ? (
+                              <Clock className="w-5 h-5" />
+                            ) : isRec ? (
+                              <ArrowDownLeft className="w-5 h-5" />
+                            ) : (
+                              <ArrowUpRight className="w-5 h-5" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-[14px] font-semibold text-slate-900 truncate">
+                              {isRec ? tx.senderName : tx.recipientName}
+                            </p>
+                            <p className="text-[11px] text-slate-500 truncate">
+                              {tx.transactionReference} • {tx.airportIcao} •{" "}
+                              {formatShortDate(tx.settledAt || tx.createdAt)}
+                            </p>
+                            {tx.memoText && (
+                              <p className="text-[11px] text-slate-400 truncate">
+                                {tx.memoText}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <p
+                            className={`text-[14px] font-bold tabular-nums ${
+                              isRec ? "text-emerald-600" : "text-slate-900"
+                            }`}
+                          >
+                            {isRec ? "+" : "-"}${formatUsd(tx.usdEquivalent)}
+                          </p>
+                          <p className="text-[11px] font-medium text-[#007AFF]">
+                            {tx.sourceCurrency !== tx.destinationCurrency
+                              ? formatDecimalCurrency(
+                                  tx.destinationAmount,
+                                  tx.destinationCurrency
+                                )
+                              : "View Receipt"}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
           )}
         </main>
+
+        {/* iOS Frosted Glass Bottom Tab Bar */}
+        <nav className="absolute bottom-0 inset-x-0 bg-white/85 backdrop-blur-xl border-t border-black/[0.06] px-4 pt-2 pb-5 sm:pb-6 grid grid-cols-4 gap-1 z-20">
+          {(
+            [
+              { id: "home", label: "Home", icon: Home },
+              { id: "send", label: "Send", icon: Send },
+              { id: "receive", label: "Receive", icon: ArrowDownLeft },
+              { id: "receipts", label: "Receipts", icon: Receipt },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => {
+                  if (item.id === "send") setSentSuccessTx(null);
+                  setActiveTab(item.id);
+                }}
+                className={`flex flex-col items-center gap-1 py-1 rounded-xl transition ${
+                  active
+                    ? "text-violet-700"
+                    : "text-slate-400 hover:text-slate-600"
+                }`}
+              >
+                <div className="relative">
+                  <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 1.9} />
+                  {item.id === "receipts" && data.transactions.length > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 px-1 min-w-[16px] h-4 rounded-full bg-[#007AFF] text-white text-[9px] font-bold flex items-center justify-center">
+                      {data.transactions.length}
+                    </span>
+                  )}
+                </div>
+                <span className="text-[11px] font-semibold">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Digital Receipt Sheet Modal */}
+        <ReceiptSheetModal
+          transaction={selectedReceipt}
+          onClose={() => setSelectedReceipt(null)}
+        />
       </div>
-
-      {/* Detailed Payment Confirmation & XRPL Inspector Modal */}
-      <PaymentConfirmationModal
-        payment={selectedConfirmationPayment}
-        onClose={() => setSelectedConfirmationPayment(null)}
-      />
-
-      {/* Entity Onboarding & Enterprise MFA Login Modal */}
-      <OnboardingAndAuthModal
-        isOpen={isAuthOnboardingOpen}
-        onClose={() => setIsAuthOnboardingOpen(false)}
-        company={data.company}
-        onSaveOnboarding={async (payload) => {
-          await fetch("/api/platform", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              action: "UPDATE_COMPANY_SETTINGS",
-              ...payload,
-            }),
-          });
-          await fetchPlatformData();
-        }}
-      />
     </div>
   );
 }

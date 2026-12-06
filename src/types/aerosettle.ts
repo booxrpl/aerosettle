@@ -298,6 +298,7 @@ export interface PaymentRecord {
 export interface TransactionLedgerRecord {
   id: string;
   transactionReference: string;
+  direction?: "SENT" | "RECEIVED";
   paymentId: string;
   paymentReference: string;
   companyId: string;
@@ -309,6 +310,7 @@ export interface TransactionLedgerRecord {
   airportIcao: string;
   aircraftTailNumber?: string;
   invoiceNumber?: string;
+  memoText?: string;
   sourceCurrency: string;
   sourceAmount: string;
   destinationCurrency: string;

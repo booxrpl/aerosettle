@@ -246,6 +246,25 @@ async function runAcceptanceSuite() {
   const xrplVerifyJson = await xrplVerifyRes.json();
   assert.strictEqual(xrplVerifyJson.verification.verifiedOnChain, false);
 
+  // Test RECEIVE_PAYMENT action (inbound receipt creation)
+  const rcvRes = await postPlatform(
+    new NextRequest("http://localhost:3070/api/platform", {
+      method: "POST",
+      body: JSON.stringify({
+        action: "RECEIVE_PAYMENT",
+        senderName: "Delta Charter Ops",
+        amount: "12500.00",
+        currency: "USD",
+        airportIcao: "KATL",
+        memoText: "Charter fuel reimbursement",
+      }),
+    })
+  );
+  const rcvJson = await rcvRes.json();
+  assert.strictEqual(rcvRes.status, 200);
+  assert.strictEqual(rcvJson.transaction.direction, "RECEIVED");
+  assert.strictEqual(rcvJson.transaction.usdEquivalent, "12500.00");
+
   // Reset back to clean initial demo state
   await postPlatform(
     new NextRequest("http://localhost:3070/api/platform", {

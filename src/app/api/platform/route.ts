@@ -79,6 +79,15 @@ export async function GET() {
   const avgSettlementSec =
     completedCount > 0 ? Math.round(totalSettlementSec / completedCount) : 15;
 
+  let totalReceivedUsd = DecimalMoney.zero();
+  for (const tx of db.transactions) {
+    if (tx.direction === "RECEIVED" && tx.status === "COMPLETED") {
+      totalReceivedUsd = totalReceivedUsd.add(
+        DecimalMoney.fromString(tx.usdEquivalent)
+      );
+    }
+  }
+
   return NextResponse.json({
     ...db,
     activeUser,
@@ -88,7 +97,7 @@ export async function GET() {
     kpis: {
       totalVolumeUsd: totalVolumeUsd.toFixed(2),
       totalPaymentsSentUsd: totalVolumeUsd.toFixed(2),
-      totalPaymentsReceivedUsd: "1842500.00", // Codeshare & ACMI wet-lease inflows
+      totalPaymentsReceivedUsd: totalReceivedUsd.toFixed(2),
       completedPaymentsCount: completedCount,
       pendingPaymentsCount: pendingCount,
       averageSettlementSec: avgSettlementSec,
@@ -345,6 +354,7 @@ export async function POST(req: NextRequest) {
         const txRecord: TransactionLedgerRecord = {
           id: `tx_${Date.now()}`,
           transactionReference: `TXN-AS-${paymentRef.replace("PAY-", "")}`,
+          direction: "SENT",
           paymentId: newPayment.id,
           paymentReference: newPayment.paymentReference,
           companyId: db.company.id,
@@ -356,6 +366,7 @@ export async function POST(req: NextRequest) {
           airportIcao: newPayment.airportIcao || beneficiary.airportIcao,
           aircraftTailNumber: newPayment.aircraftTailNumber,
           invoiceNumber: newPayment.invoiceNumber,
+          memoText: newPayment.memoText,
           sourceCurrency: newPayment.sourceCurrency,
           sourceAmount: newPayment.sourceAmount,
           destinationCurrency: newPayment.destinationCurrency,
@@ -486,6 +497,7 @@ export async function POST(req: NextRequest) {
         const txRecord: TransactionLedgerRecord = {
           id: `tx_${Date.now()}`,
           transactionReference: `TXN-AS-${payment.paymentReference.replace("PAY-", "")}`,
+          direction: "SENT",
           paymentId: payment.id,
           paymentReference: payment.paymentReference,
           companyId: db.company.id,
@@ -497,6 +509,7 @@ export async function POST(req: NextRequest) {
           airportIcao: payment.airportIcao || "EDDF",
           aircraftTailNumber: payment.aircraftTailNumber,
           invoiceNumber: payment.invoiceNumber,
+          memoText: payment.memoText,
           sourceCurrency: payment.sourceCurrency,
           sourceAmount: payment.sourceAmount,
           destinationCurrency: payment.destinationCurrency,
@@ -787,6 +800,124 @@ export async function POST(req: NextRequest) {
       });
       saveDatabase(db);
       return NextResponse.json({ ok: true, company: db.company });
+    }
+
+    if (action === "RECEIVE_PAYMENT") {
+      const senderName = String(body.senderName || "").trim();
+      if (!senderName) {
+        return NextResponse.json(
+          { error: "Sender company or partner name is required." },
+          { status: 400 }
+        );
+      }
+
+      const amountMoney = DecimalMoney.fromString(String(body.amount || "0"));
+      if (!amountMoney.greaterThan(DecimalMoney.zero())) {
+        return NextResponse.json(
+          { error: "Amount must be greater than zero." },
+          { status: 400 }
+        );
+      }
+
+      const sourceCurrency = String(body.currency || "USD").toUpperCase();
+      const destinationCurrency = "USD";
+      const conv = convertCurrencyAmount(
+        amountMoney.toFixed(2),
+        sourceCurrency,
+        destinationCurrency
+      );
+
+      const settlementRail = (body.settlementRail ||
+        "XRPL_BRIDGE") as SettlementRail;
+      const nowIso = new Date().toISOString();
+      const rcvRef = `RCV-2026-${Math.floor(88200 + Math.random() * 9999)}`;
+      const txId = `tx_in_${Date.now()}`;
+
+      let xrplRecord = undefined;
+      let executionClassification: ExecutionClassification =
+        "COMPLETED_EXTERNAL_FIAT_SETTLEMENT";
+      if (settlementRail === "XRPL_BRIDGE") {
+        const xrpUnits = DecimalMoney.fromString(
+          conv.usdEquivalent
+        ).multiplyByRate((1 / 2.45).toFixed(8));
+        xrplRecord = buildXrplSettlementRecord({
+          walletId: db.wallets[0].id,
+          network: db.xrplNetworkMode,
+          sourceAddress: "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe",
+          destinationAddress: db.wallets[0].classicAddress,
+          xrpAmountDecimal: xrpUnits.toFixed(6),
+          deliveredCurrency: destinationCurrency,
+          deliveredValue: conv.convertedAmount,
+          paymentReference: rcvRef,
+          invoiceNumber: body.invoiceNumber || undefined,
+          aircraftTailNumber: body.aircraftTailNumber || undefined,
+          airportIcao: (body.airportIcao || db.company.primaryHubAirport).toUpperCase(),
+        });
+        executionClassification = xrplRecord.executionClassification;
+      }
+
+      const txRecord: TransactionLedgerRecord = {
+        id: txId,
+        transactionReference: `TXN-AS-${rcvRef.replace("RCV-", "")}`,
+        direction: "RECEIVED",
+        paymentId: `pay_in_${Date.now()}`,
+        paymentReference: rcvRef,
+        companyId: db.company.id,
+        beneficiaryId: body.beneficiaryId || "external_sender",
+        senderName,
+        recipientName: db.company.legalName,
+        recipientCountry: "United States",
+        recipientCategory: (body.senderCategory ||
+          "COMMERCIAL_AIRLINE") as AviationCategory,
+        airportIcao: (
+          body.airportIcao || db.company.primaryHubAirport
+        ).toUpperCase(),
+        aircraftTailNumber: body.aircraftTailNumber || undefined,
+        invoiceNumber: body.invoiceNumber || undefined,
+        memoText:
+          body.memoText ||
+          `Inbound aviation payment received from ${senderName}`,
+        sourceCurrency,
+        sourceAmount: amountMoney.toFixed(2),
+        destinationCurrency,
+        destinationAmount: conv.convertedAmount,
+        usdEquivalent: conv.usdEquivalent,
+        exchangeRate: conv.midRate,
+        feeAmountUsd: "0.00",
+        settlementRail,
+        status: "COMPLETED",
+        executionClassification,
+        settlementDurationSec: settlementRail === "XRPL_BRIDGE" ? 8 : 15,
+        externalBankRef: `INBOUND-${Date.now().toString().slice(-6)}`,
+        xrplTxHash: xrplRecord?.txHash ?? null,
+        simulationTraceId: xrplRecord?.simulationTraceId ?? null,
+        xrplRecord,
+        createdAt: nowIso,
+        settledAt: nowIso,
+      };
+
+      db.transactions.unshift(txRecord);
+
+      // Credit primary USD operating account balance
+      const usdAcc = db.treasuryAccounts.find((a) => a.currency === "USD");
+      if (usdAcc) {
+        const nextBal = DecimalMoney.fromString(usdAcc.availableBalance).add(
+          DecimalMoney.fromString(conv.usdEquivalent)
+        );
+        usdAcc.availableBalance = nextBal.toFixed(2);
+        usdAcc.usdEquivalent = nextBal.toFixed(2);
+        usdAcc.lastSyncedAt = nowIso;
+      }
+
+      appendAuditLog(db, {
+        action: "INBOUND_PAYMENT_RECEIVED",
+        entityType: "PAYMENT",
+        entityId: txRecord.id,
+        summary: `Received ${sourceCurrency} ${amountMoney.toFixed(2)} ($${conv.usdEquivalent} USD) from ${senderName} [${txRecord.transactionReference}].`,
+      });
+
+      saveDatabase(db);
+      return NextResponse.json({ ok: true, transaction: txRecord });
     }
 
     return NextResponse.json(
