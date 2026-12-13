@@ -86,13 +86,6 @@ export type ExecutionClassification =
   | "VALIDATED_ON_CHAIN_TX"
   | "COMPLETED_EXTERNAL_FIAT_SETTLEMENT";
 
-export type InvoiceStatus =
-  | "OUTSTANDING"
-  | "PAID"
-  | "OVERDUE"
-  | "PENDING_APPROVAL"
-  | "PARTIALLY_PAID";
-
 export type AccountCustodyType =
   | "EXTERNAL_BANK_LINKED"
   | "EXTERNAL_CUSTODY_VAULT"
@@ -103,33 +96,6 @@ export type XrplNetworkMode =
   | "SIMULATION_SANDBOX"
   | "XRPL_TESTNET"
   | "XRPL_MAINNET";
-
-export interface UserRecord {
-  id: string;
-  email: string;
-  fullName: string;
-  title: string;
-  role: UserRole;
-  department: string;
-  mfaEnabled: boolean;
-  mfaMethod: string;
-  lastLoginAt: string;
-}
-
-export interface RolePermissionRecord {
-  role: UserRole;
-  label: string;
-  description: string;
-  canCreatePayment: boolean;
-  canApprovePayment: boolean;
-  canExecuteXrpl: boolean;
-  canManageSuppliers: boolean;
-  canCreateInvoice: boolean;
-  canManageTreasury: boolean;
-  canManageUsers: boolean;
-  canExportAuditLogs: boolean;
-  maxSingleApprovalUsd: string; // precise decimal string
-}
 
 export interface CompanyRecord {
   id: string;
@@ -187,44 +153,6 @@ export interface BeneficiaryRecord {
   sanctionsStatus: ScreeningStatus;
   lastScreenedAt: string;
   supplierProfile: SupplierProfileRecord;
-  createdAt: string;
-}
-
-export interface InvoiceLineItemRecord {
-  id: string;
-  description: string;
-  skuOrPartNum?: string;
-  quantity: string;
-  unit: string;
-  unitPrice: string;
-  lineTotal: string;
-}
-
-export interface InvoiceRecord {
-  id: string;
-  companyId: string;
-  beneficiaryId: string;
-  beneficiaryName: string;
-  beneficiaryCategory: AviationCategory;
-  beneficiaryCountry: string;
-  invoiceNumber: string;
-  direction: "PAYABLE" | "RECEIVABLE";
-  currency: string;
-  subtotalAmount: string;
-  taxAmount: string;
-  totalAmount: string;
-  usdEquivalent: string;
-  issueDate: string;
-  dueDate: string;
-  status: InvoiceStatus;
-  aircraftTailNumber?: string;
-  flightNumber?: string;
-  airportIcao?: string;
-  documentFileName?: string;
-  documentHashSha256?: string;
-  notes?: string;
-  matchedPaymentId?: string;
-  lineItems: InvoiceLineItemRecord[];
   createdAt: string;
 }
 
@@ -472,15 +400,4 @@ export interface PaymentRequestRecord {
   matchedTransactionId?: string;
   createdAt: string;
   decidedAt?: string;
-}
-
-export interface NotificationRecord {
-  id: string;
-  companyId: string;
-  severity: "INFO" | "ACTION_REQUIRED" | "SUCCESS" | "WARNING";
-  title: string;
-  message: string;
-  linkTab?: string;
-  isRead: boolean;
-  createdAt: string;
 }

@@ -25,7 +25,6 @@ import {
   TransactionLedgerRecord,
 } from "@/types/aerosettle";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function handleCreatePayment(
   db: AeroSettleDatabaseState,
   account: TenantAccountRecord,
@@ -229,14 +228,6 @@ export function handleCreatePayment(
   db.payments.unshift(newPayment);
 
   if (status === "COMPLETED") {
-    if (body.invoiceId) {
-      const inv = db.invoices.find((i) => i.id === body.invoiceId);
-      if (inv) {
-        inv.status = "PAID";
-        inv.matchedPaymentId = newPayment.id;
-      }
-    }
-
     const txRecord: TransactionLedgerRecord = {
       id: `tx_${Date.now()}`,
       transactionReference: `TXN-AS-${paymentRef.replace("PAY-", "")}`,
@@ -609,14 +600,6 @@ export function handleApproveOrRejectPayment(
     } else {
       payment.executionClassification = "COMPLETED_EXTERNAL_FIAT_SETTLEMENT";
       payment.externalBankRef = `WIRE-${Date.now().toString().slice(-6)}`;
-    }
-
-    if (payment.invoiceId) {
-      const inv = db.invoices.find((i) => i.id === payment.invoiceId);
-      if (inv) {
-        inv.status = "PAID";
-        inv.matchedPaymentId = payment.id;
-      }
     }
 
     const spreadBps = getProfitableSpreadBps(

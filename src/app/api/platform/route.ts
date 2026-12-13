@@ -1,16 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionFromRequest } from "@/lib/auth";
 import {
-  appendAuditLog,
   createInitialSeedDatabase,
   loadDatabase,
   saveDatabase,
 } from "@/db/store";
 import { generateModularPaymentQuote } from "@/services/payment-rails";
-import {
-  actorFromAccount,
-  sanitizeQuoteForCustomer,
-} from "@/services/platform/helpers";
+import { sanitizeQuoteForCustomer } from "@/services/platform/helpers";
 import { buildPlatformStateResponse } from "@/services/platform/query";
 import {
   handleApproveOrRejectPayment,
@@ -20,11 +16,8 @@ import {
   handleApproveOrDeclineRequest,
   handleCreatePaymentRequest,
 } from "@/services/platform/requests";
-import {
-  handleCreateBeneficiary,
-  handleCreateInvoice,
-} from "@/services/platform/contacts-and-invoices";
-import { SettlementRail, XrplNetworkMode } from "@/types/aerosettle";
+import { handleCreateBeneficiary } from "@/services/platform/contacts";
+import { SettlementRail } from "@/types/aerosettle";
 
 export async function GET(req: NextRequest) {
   const ctx = getSessionFromRequest(req);
@@ -69,26 +62,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, message: "Demo database reset." });
     }
 
-    if (action === "SWITCH_XRPL_NETWORK") {
-      if (account.tenantType !== "ADMIN") {
-        return NextResponse.json(
-          { error: "Forbidden: Only administrators can change platform network." },
-          { status: 403 }
-        );
-      }
-      const mode = body.networkMode as XrplNetworkMode;
-      db.xrplNetworkMode = mode;
-      appendAuditLog(db, {
-        action: "XRPL_NETWORK_MODE_CHANGED",
-        entityType: "WALLET",
-        entityId: account.id,
-        summary: `Switched XRPL service layer network target to ${mode}.`,
-        actor: actorFromAccount(account),
-      });
-      saveDatabase(db);
-      return NextResponse.json({ ok: true, xrplNetworkMode: mode });
-    }
-
     if (action === "CREATE_QUOTE") {
       const quote = generateModularPaymentQuote({
         sourceCurrency: body.sourceCurrency || "USD",
@@ -119,11 +92,6 @@ export async function POST(req: NextRequest) {
 
     if (action === "CREATE_BENEFICIARY") {
       const result = handleCreateBeneficiary(db, account, body);
-      return NextResponse.json(result.payload, { status: result.status });
-    }
-
-    if (action === "CREATE_INVOICE") {
-      const result = handleCreateInvoice(db, account, body);
       return NextResponse.json(result.payload, { status: result.status });
     }
 

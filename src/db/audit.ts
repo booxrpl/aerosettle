@@ -27,10 +27,16 @@ export function appendAuditLog(
     actor?: { id: string; fullName: string; role: UserRole };
   }
 ): AuditLogRecord {
-  const activeUser =
-    params.actor ||
-    state.users.find((u) => u.id === state.activeUserId) ||
-    state.users[0];
+  const fallbackAccount =
+    state.accounts.find((a) => a.tenantType === "ADMIN") ||
+    state.accounts[0];
+  const activeUser = params.actor || {
+    id: fallbackAccount?.id || "system",
+    fullName: fallbackAccount?.fullName || "AeroSettle System",
+    role: (fallbackAccount?.tenantType === "ADMIN"
+      ? "ADMINISTRATOR"
+      : "FINANCE_OPERATOR") as UserRole,
+  };
   const prevHash =
     state.auditLogs[0]?.integrityHash ||
     "GENESIS_AEROSETTLE_AUDIT_CHAIN_0000000000";

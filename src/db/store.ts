@@ -11,15 +11,11 @@ import {
   AuditLogRecord,
   BeneficiaryRecord,
   CompanyRecord,
-  InvoiceRecord,
-  NotificationRecord,
   PaymentRecord,
   PaymentRequestRecord,
-  RolePermissionRecord,
   TenantAccountRecord,
   TransactionLedgerRecord,
   TreasuryAccountRecord,
-  UserRecord,
   WalletReferenceRecord,
   XrplNetworkMode,
 } from "@/types/aerosettle";
@@ -29,21 +25,16 @@ export { appendAuditLog, createInitialSeedDatabase };
 
 export interface AeroSettleDatabaseState {
   isDemoEnvironment: boolean;
-  activeUserId: string;
   xrplNetworkMode: XrplNetworkMode;
   company: CompanyRecord;
   accounts: TenantAccountRecord[];
   spreadOverridesBps: Record<string, number>;
-  users: UserRecord[];
-  rolePermissions: RolePermissionRecord[];
   beneficiaries: BeneficiaryRecord[];
-  invoices: InvoiceRecord[];
   payments: PaymentRecord[];
   transactions: TransactionLedgerRecord[];
   treasuryAccounts: TreasuryAccountRecord[];
   wallets: WalletReferenceRecord[];
   auditLogs: AuditLogRecord[];
-  notifications: NotificationRecord[];
   paymentRequests: PaymentRequestRecord[];
 }
 
@@ -181,23 +172,4 @@ export function loadDatabase(): AeroSettleDatabaseState {
 export function saveDatabase(state: AeroSettleDatabaseState): void {
   globalThis.__aerosettle_db = state;
   storageAdapter.write(state);
-}
-
-export function checkActiveUserPermission(
-  state: AeroSettleDatabaseState,
-  permissionKey: keyof Omit<
-    RolePermissionRecord,
-    "role" | "label" | "description" | "maxSingleApprovalUsd"
-  >
-): { allowed: boolean; user: UserRecord; rolePerm: RolePermissionRecord } {
-  const user =
-    state.users.find((u) => u.id === state.activeUserId) || state.users[0];
-  const rolePerm =
-    state.rolePermissions.find((rp) => rp.role === user.role) ||
-    state.rolePermissions[0];
-  return {
-    allowed: Boolean(rolePerm[permissionKey]),
-    user,
-    rolePerm,
-  };
 }

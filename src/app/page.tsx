@@ -41,7 +41,6 @@ export default function AeroSettleApp() {
     useState<OneTimeWalletSecret | null>(null);
 
   const [data, setData] = useState<PlatformState | null>(null);
-  const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>("home");
   const [selectedReceipt, setSelectedReceipt] =
     useState<TransactionLedgerRecord | null>(null);
@@ -66,7 +65,6 @@ export default function AeroSettleApp() {
   };
 
   const loadState = async (): Promise<PlatformState | null> => {
-    setLoading(true);
     try {
       const res = await fetch("/api/platform", { cache: "no-store" });
       if (res.status === 401) {
@@ -80,18 +78,18 @@ export default function AeroSettleApp() {
       if (json.currentUser) {
         setSessionUser(json.currentUser);
       }
-      if (!selectedTarget && json.beneficiaries.length > 0) {
+      if (json.beneficiaries.length > 0) {
         const firstVerified =
           json.beneficiaries.find((b) => b.sanctionsStatus === "CLEARED") ||
           json.beneficiaries[0];
-        setSelectedTarget({ kind: "SUPPLIER", id: firstVerified.id });
+        setSelectedTarget((prev) =>
+          prev ?? { kind: "SUPPLIER", id: firstVerified.id }
+        );
       }
       return json;
     } catch {
       showToast("error", "Could not connect to AeroSettle server.");
       return null;
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -257,7 +255,7 @@ export default function AeroSettleApp() {
     return <AdminPortalView user={sessionUser} onLogout={handleLogout} />;
   }
 
-  if (loading || !data) {
+  if (!data) {
     return (
       <div className="min-h-screen bg-[#F2F2F7] flex flex-col items-center justify-center p-8">
         <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-violet-600 to-[#0052FF] flex items-center justify-center shadow-lg mb-4 animate-pulse">

@@ -28,8 +28,8 @@ interface CustomerSendViewProps {
   onSelectTarget: (target: { kind: "PEER" | "SUPPLIER"; id: string }) => void;
   showAddContact: boolean;
   onToggleAddContact: (open: boolean) => void;
-  onPaymentSent: (paymentId: string | null) => void;
-  onContactAdded: (beneficiaryId: string) => void;
+  onPaymentSent: (paymentId: string | null) => Promise<void> | void;
+  onContactAdded: (beneficiaryId: string) => Promise<void> | void;
   onInspectReceipt: (tx: TransactionLedgerRecord) => void;
   onToast: (type: "success" | "error", text: string) => void;
   sentSuccessTx: TransactionLedgerRecord | null;
@@ -200,7 +200,7 @@ export function CustomerSendView({
       }
 
       setSendNote("");
-      onPaymentSent(json.payment?.id || null);
+      await onPaymentSent(json.payment?.id || null);
     } catch (err) {
       onToast(
         "error",
@@ -249,7 +249,7 @@ export function CustomerSendView({
       if (!res.ok) throw new Error(json.error || "Could not add contact");
       setNewContactName("");
       onToggleAddContact(false);
-      onContactAdded(json.beneficiary.id);
+      await onContactAdded(json.beneficiary.id);
     } catch (err) {
       onToast(
         "error",

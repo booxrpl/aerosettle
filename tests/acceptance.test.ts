@@ -16,7 +16,6 @@ import {
 import { generateModularPaymentQuote } from "../src/services/payment-rails";
 import {
   appendAuditLog,
-  checkActiveUserPermission,
   createInitialSeedDatabase,
   loadDatabase,
 } from "../src/db/store";
@@ -151,12 +150,15 @@ async function runAcceptanceSuite() {
   assert.strictEqual(unsupportedKztQuote.corridorSupported, false);
   console.log("✔ [4/9] Modular Payment Rails & Corridor Constraints verified.");
 
-  // 5. RBAC & Hash-Chained Audit Trail
+  // 5. Multi-Tenant Seed Segregation & Hash-Chained Audit Trail
   const seedDb = createInitialSeedDatabase();
-  seedDb.activeUserId = "usr_op_04";
   assert.strictEqual(
-    checkActiveUserPermission(seedDb, "canApprovePayment").allowed,
-    false
+    seedDb.accounts.some((acc) => acc.tenantType === "ADMIN"),
+    true
+  );
+  assert.strictEqual(
+    seedDb.accounts.some((acc) => acc.tenantType === "CUSTOMER"),
+    true
   );
   const prevHash = seedDb.auditLogs[0].integrityHash;
   const newLog = appendAuditLog(seedDb, {
@@ -166,7 +168,7 @@ async function runAcceptanceSuite() {
     summary: "Verified cryptographic hash chain integrity.",
   });
   assert.notStrictEqual(newLog.integrityHash, prevHash);
-  console.log("✔ [5/9] RBAC & Hash-Chained Audit Trail verified.");
+  console.log("✔ [5/9] Multi-Tenant Seed Segregation & Hash-Chained Audit Trail verified.");
 
   // 6. Mandatory Login Gate (Unauthenticated requests MUST return 401)
   assert.strictEqual(
