@@ -7,17 +7,31 @@ import {
 
 /**
  * Institutional Reference Mid-Market FX Rates (1 USD = X Units of Currency)
+ * Focused on Western Hemisphere (America, Bahamas, South America) + Global Aviation Hubs
  * XRP Reference Institutional Price: 1 XRP = $2.450000 USD
  */
 export const USD_FX_RATES: Record<string, string> = {
   USD: "1.00000000",
+  BSD: "1.00000000", // Bahamas (Bahamian Dollar)
+  CAD: "1.38500000", // Canada
+  MXN: "20.15000000", // Mexico
+  BRL: "5.78400000", // Brazil
+  COP: "4380.00000000", // Colombia
+  CLP: "972.00000000", // Chile
+  PEN: "3.76000000", // Peru
+  ARS: "1015.00000000", // Argentina
+  UYU: "42.80000000", // Uruguay
+  DOP: "60.20000000", // Dominican Republic
+  JMD: "157.50000000", // Jamaica
+  BBD: "2.00000000", // Barbados
+  TTD: "6.78000000", // Trinidad & Tobago
   EUR: "0.92450000",
   AED: "3.67250000",
   SGD: "1.34100000",
-  BRL: "5.78400000",
   GBP: "0.78900000",
   CHF: "0.88200000",
   JPY: "153.40000000",
+  KZT: "495.00000000",
   XRP: "0.40816327", // 1 USD = 0.40816327 XRP (1 XRP = $2.45 USD)
   RLUSD: "1.00000000",
 };
@@ -25,10 +39,221 @@ export const USD_FX_RATES: Record<string, string> = {
 export const XRP_USD_PRICE = "2.450000";
 
 /**
+ * Profitable International FX Spreads (in basis points, 100 bps = 1.00%)
+ * Transfer fees are $0.00 — AeroSettle monetizes purely on competitive, profitable FX spread.
+ */
+export const PROFITABLE_SPREAD_BPS: Record<string, number> = {
+  USD: 0,
+  BSD: 95, // 0.95% Bahamas international settlement spread
+  CAD: 85, // 0.85%
+  MXN: 110, // 1.10%
+  BRL: 145, // 1.45% Brazil
+  COP: 150, // 1.50% Colombia
+  CLP: 140, // 1.40% Chile
+  PEN: 155, // 1.55% Peru
+  ARS: 185, // 1.85% Argentina
+  UYU: 160, // 1.60% Uruguay
+  DOP: 150, // 1.50% Dominican Republic
+  JMD: 165, // 1.65% Jamaica
+  BBD: 135, // 1.35% Barbados
+  TTD: 145, // 1.45% Trinidad & Tobago
+  EUR: 95, // 0.95%
+  GBP: 95, // 0.95%
+  CHF: 95, // 0.95%
+  AED: 105, // 1.05%
+  SGD: 105, // 1.05%
+  JPY: 110, // 1.10%
+  KZT: 185, // 1.85%
+};
+
+export function getProfitableSpreadBps(
+  sourceCurrency: string,
+  destinationCurrency: string,
+  isInternationalOverride?: boolean
+): number {
+  if (sourceCurrency === destinationCurrency && !isInternationalOverride) {
+    return 0;
+  }
+  if (sourceCurrency === destinationCurrency && isInternationalOverride) {
+    return PROFITABLE_SPREAD_BPS[destinationCurrency] || 95;
+  }
+  return PROFITABLE_SPREAD_BPS[destinationCurrency] ?? 125;
+}
+
+/**
  * Aviation International Settlement Corridors
- * Explicitly models supported corridors, liquidity depth, off-ramp rails, and unsupported/restricted corridors.
+ * Focused on Western Hemisphere (America, Bahamas, South America) + Key Global Hubs.
+ * Zero transfer fees ($0.00); revenue captured via profitable FX spread.
  */
 export const AVIATION_SETTLEMENT_CORRIDORS: PaymentCorridorSpec[] = [
+  {
+    id: "corridor-usd-bsd-nas",
+    name: "US Hub (KMIA) → Nassau Bahamas FBO & Fuel Corridor (MYNN)",
+    sourceCurrency: "USD",
+    destinationCurrency: "BSD",
+    originHub: "KMIA (Miami Int'l)",
+    destinationHub: "MYNN (Nassau Lynden Pindling)",
+    destinationCountry: "Bahamas",
+    aviationUseCase: "Private Jet FBO Handling, Jet A-1 Fuel & Island Landing Fees",
+    supported: true,
+    xrplBridgeSupported: true,
+    stablecoinSupported: true,
+    traditionalRail: "SWIFT_GPI",
+    xrplSpreadBps: 95,
+    traditionalSpreadBps: 195,
+    xrplEstimatedSec: 8,
+    traditionalEstimatedSec: 86400,
+    xrplFixedFeeUsd: "0.00",
+    traditionalFixedFeeUsd: "0.00",
+    liquidityProvider: "Bahamas & Caribbean XRPL Liquidity Desk",
+    offRampRailName: "Bahamas Clearing Bank Instant BSD Payout",
+    regulatoryNote:
+      "$0 transfer fee via XRPL Auto-Bridge (USD/RLUSD → XRP → BSD) with 0.95% profitable FX spread.",
+  },
+  {
+    id: "corridor-usd-brl-gru",
+    name: "US Hub (KMIA) → São Paulo Brazil Ground & Ramp Corridor (SBGR)",
+    sourceCurrency: "USD",
+    destinationCurrency: "BRL",
+    originHub: "KMIA (Miami Int'l)",
+    destinationHub: "SBGR (São Paulo Guarulhos)",
+    destinationCountry: "Brazil",
+    aviationUseCase: "Ground Handling, De-Icing, Catering & Landing Fees",
+    supported: true,
+    xrplBridgeSupported: true,
+    stablecoinSupported: false,
+    traditionalRail: "SWIFT_GPI",
+    xrplSpreadBps: 145,
+    traditionalSpreadBps: 245,
+    xrplEstimatedSec: 18,
+    traditionalEstimatedSec: 172800,
+    xrplFixedFeeUsd: "0.00",
+    traditionalFixedFeeUsd: "0.00",
+    liquidityProvider: "BACEN-Authorized eFX & Digital Settlement Institution",
+    offRampRailName: "Brazil PIX Institutional / STR TED",
+    regulatoryNote:
+      "$0 transfer fee via XRPL Bridge + BACEN PIX instant payout (1.45% profitable BRL spread).",
+  },
+  {
+    id: "corridor-usd-cop-bog",
+    name: "US Hub (KMIA) → Bogotá Colombia Fuel & Ramp Corridor (SKBO)",
+    sourceCurrency: "USD",
+    destinationCurrency: "COP",
+    originHub: "KMIA (Miami Int'l)",
+    destinationHub: "SKBO (Bogotá El Dorado)",
+    destinationCountry: "Colombia",
+    aviationUseCase: "Jet Fuel Uplift, Cargo Handling & Overflight Charges",
+    supported: true,
+    xrplBridgeSupported: true,
+    stablecoinSupported: true,
+    traditionalRail: "SWIFT_GPI",
+    xrplSpreadBps: 150,
+    traditionalSpreadBps: 260,
+    xrplEstimatedSec: 14,
+    traditionalEstimatedSec: 86400,
+    xrplFixedFeeUsd: "0.00",
+    traditionalFixedFeeUsd: "0.00",
+    liquidityProvider: "Andean Regulated XRPL Settlement Desk",
+    offRampRailName: "Colombia PSE / Transfiya Instant Payout",
+    regulatoryNote:
+      "$0 transfer fee via XRPL Auto-Bridge to Colombia local bank rail (1.50% profitable COP spread).",
+  },
+  {
+    id: "corridor-usd-clp-scl",
+    name: "US Hub (KLAX) → Santiago Chile MRO & Cargo Corridor (SCEL)",
+    sourceCurrency: "USD",
+    destinationCurrency: "CLP",
+    originHub: "KLAX (Los Angeles)",
+    destinationHub: "SCEL (Santiago Arturo Merino Benítez)",
+    destinationCountry: "Chile",
+    aviationUseCase: "Line Maintenance, MRO Spares & Widebody Ramp Handling",
+    supported: true,
+    xrplBridgeSupported: true,
+    stablecoinSupported: true,
+    traditionalRail: "SWIFT_GPI",
+    xrplSpreadBps: 140,
+    traditionalSpreadBps: 230,
+    xrplEstimatedSec: 15,
+    traditionalEstimatedSec: 86400,
+    xrplFixedFeeUsd: "0.00",
+    traditionalFixedFeeUsd: "0.00",
+    liquidityProvider: "Southern Cone XRPL Liquidity Partner",
+    offRampRailName: "Chile TEF Instant Interbank Payout",
+    regulatoryNote:
+      "$0 transfer fee via XRPL Auto-Bridge to Chile TEF (1.40% profitable CLP spread).",
+  },
+  {
+    id: "corridor-usd-pen-lim",
+    name: "US Hub (KMIA) → Lima Peru Aviation Cargo Corridor (SPJC)",
+    sourceCurrency: "USD",
+    destinationCurrency: "PEN",
+    originHub: "KMIA (Miami Int'l)",
+    destinationHub: "SPJC (Lima Jorge Chávez)",
+    destinationCountry: "Peru",
+    aviationUseCase: "Cargo Charter Handling, Catering & Airport Fees",
+    supported: true,
+    xrplBridgeSupported: true,
+    stablecoinSupported: true,
+    traditionalRail: "SWIFT_GPI",
+    xrplSpreadBps: 155,
+    traditionalSpreadBps: 250,
+    xrplEstimatedSec: 16,
+    traditionalEstimatedSec: 86400,
+    xrplFixedFeeUsd: "0.00",
+    traditionalFixedFeeUsd: "0.00",
+    liquidityProvider: "Lima Regulated Digital Settlement Partner",
+    offRampRailName: "Peru CCE Instant Interbank Transfer",
+    regulatoryNote:
+      "$0 transfer fee via XRPL Bridge to Peru CCE instant rail (1.55% profitable PEN spread).",
+  },
+  {
+    id: "corridor-usd-ars-eze",
+    name: "US Hub (KMIA) → Buenos Aires Argentina Flight Support (SAEZ)",
+    sourceCurrency: "USD",
+    destinationCurrency: "ARS",
+    originHub: "KMIA (Miami Int'l)",
+    destinationHub: "SAEZ (Buenos Aires Ezeiza)",
+    destinationCountry: "Argentina",
+    aviationUseCase: "Flight Dispatch, Crew Logistics & Ground Support",
+    supported: true,
+    xrplBridgeSupported: true,
+    stablecoinSupported: true,
+    traditionalRail: "SWIFT_GPI",
+    xrplSpreadBps: 185,
+    traditionalSpreadBps: 320,
+    xrplEstimatedSec: 18,
+    traditionalEstimatedSec: 172800,
+    xrplFixedFeeUsd: "0.00",
+    traditionalFixedFeeUsd: "0.00",
+    liquidityProvider: "LATAM Regulated FX & Digital Asset Desk",
+    offRampRailName: "Argentina DEBIN / CBU Instant Transfer",
+    regulatoryNote:
+      "$0 transfer fee via XRPL Auto-Bridge (1.85% profitable ARS spread).",
+  },
+  {
+    id: "corridor-usd-mxn-mex",
+    name: "US Hub (KDFW) → Mexico City Aviation Fuel & Ramp (MMMX)",
+    sourceCurrency: "USD",
+    destinationCurrency: "MXN",
+    originHub: "KDFW (Dallas/Fort Worth)",
+    destinationHub: "MMMX (Mexico City Int'l)",
+    destinationCountry: "Mexico",
+    aviationUseCase: "Cross-Border Jet Fuel & Ground Operations",
+    supported: true,
+    xrplBridgeSupported: true,
+    stablecoinSupported: true,
+    traditionalRail: "SWIFT_GPI",
+    xrplSpreadBps: 110,
+    traditionalSpreadBps: 210,
+    xrplEstimatedSec: 10,
+    traditionalEstimatedSec: 43200,
+    xrplFixedFeeUsd: "0.00",
+    traditionalFixedFeeUsd: "0.00",
+    liquidityProvider: "North America XRPL Liquidity Partner",
+    offRampRailName: "Mexico SPEI (24/7 Instant Domestic Payout)",
+    regulatoryNote:
+      "$0 transfer fee via XRPL Bridge → Mexico SPEI in ~10s (1.10% profitable MXN spread).",
+  },
   {
     id: "corridor-usd-aed-dxb",
     name: "US Hub (KJFK) → Dubai Aviation Fuel Corridor (OMDB)",
@@ -42,16 +267,16 @@ export const AVIATION_SETTLEMENT_CORRIDORS: PaymentCorridorSpec[] = [
     xrplBridgeSupported: true,
     stablecoinSupported: true,
     traditionalRail: "SWIFT_GPI",
-    xrplSpreadBps: 14, // 0.14%
-    traditionalSpreadBps: 65, // 0.65%
-    xrplEstimatedSec: 18, // 4s XRPL + 14s UAEFTS partner off-ramp
-    traditionalEstimatedSec: 86400, // 24 hours
-    xrplFixedFeeUsd: "15.00",
-    traditionalFixedFeeUsd: "85.00",
+    xrplSpreadBps: 105,
+    traditionalSpreadBps: 195,
+    xrplEstimatedSec: 18,
+    traditionalEstimatedSec: 86400,
+    xrplFixedFeeUsd: "0.00",
+    traditionalFixedFeeUsd: "0.00",
     liquidityProvider: "MENA Regulated Digital Asset Desk (VARA/ADGM Licensed LP)",
     offRampRailName: "UAEFTS (Central Bank of UAE Instant Domestic Payout)",
     regulatoryNote:
-      "XRP settles the cross-border leg in ~3.8s; licensed UAE liquidity partner converts XRP to AED and disburses via UAEFTS into supplier IBAN.",
+      "$0 transfer fee via XRPL Bridge → UAEFTS (1.05% profitable AED spread).",
   },
   {
     id: "corridor-usd-eur-fra",
@@ -66,16 +291,16 @@ export const AVIATION_SETTLEMENT_CORRIDORS: PaymentCorridorSpec[] = [
     xrplBridgeSupported: true,
     stablecoinSupported: true,
     traditionalRail: "SEPA_INSTANT",
-    xrplSpreadBps: 11, // 0.11%
-    traditionalSpreadBps: 48, // 0.48%
-    xrplEstimatedSec: 12, // 4s XRPL + 8s SEPA Instant
-    traditionalEstimatedSec: 43200, // 12 hours cross-currency USD->EUR
-    xrplFixedFeeUsd: "12.00",
-    traditionalFixedFeeUsd: "65.00",
+    xrplSpreadBps: 95,
+    traditionalSpreadBps: 175,
+    xrplEstimatedSec: 12,
+    traditionalEstimatedSec: 43200,
+    xrplFixedFeeUsd: "0.00",
+    traditionalFixedFeeUsd: "0.00",
     liquidityProvider: "Frankfurt MiCA-Compliant Institutional Liquidity Venue",
     offRampRailName: "SEPA Instant Credit Transfer (RT1 / TIPS)",
     regulatoryNote:
-      "USD is bridged via XRP or RLUSD to Frankfurt LP, followed by instant EUR payout over SEPA Instant to MRO facility IBAN.",
+      "$0 transfer fee via XRPL Bridge → SEPA Instant (0.95% profitable EUR spread).",
   },
   {
     id: "corridor-usd-sgd-sin",
@@ -90,64 +315,16 @@ export const AVIATION_SETTLEMENT_CORRIDORS: PaymentCorridorSpec[] = [
     xrplBridgeSupported: true,
     stablecoinSupported: true,
     traditionalRail: "SWIFT_GPI",
-    xrplSpreadBps: 12,
-    traditionalSpreadBps: 55,
-    xrplEstimatedSec: 14, // 4s XRPL + 10s Singapore FAST
-    traditionalEstimatedSec: 72000, // 20 hours
-    xrplFixedFeeUsd: "12.00",
-    traditionalFixedFeeUsd: "75.00",
+    xrplSpreadBps: 105,
+    traditionalSpreadBps: 195,
+    xrplEstimatedSec: 14,
+    traditionalEstimatedSec: 72000,
+    xrplFixedFeeUsd: "0.00",
+    traditionalFixedFeeUsd: "0.00",
     liquidityProvider: "MAS Major Payment Institution (MPI) Liquidity Partner",
     offRampRailName: "Singapore FAST (Fast And Secure Transfers)",
     regulatoryNote:
-      "Critical for AOG (Aircraft on Ground) parts release where 24-hour SWIFT delays cost airlines $100k+ per grounded day.",
-  },
-  {
-    id: "corridor-usd-brl-gru",
-    name: "US Hub (KMIA) → São Paulo Ground Handling & Ramp Corridor (SBGR)",
-    sourceCurrency: "USD",
-    destinationCurrency: "BRL",
-    originHub: "KMIA (Miami Int'l)",
-    destinationHub: "SBGR (São Paulo Guarulhos)",
-    destinationCountry: "Brazil",
-    aviationUseCase: "Ground Handling, De-Icing, Catering & Landing Fees",
-    supported: true,
-    xrplBridgeSupported: true,
-    stablecoinSupported: false, // Direct RLUSD off-ramp restricted; XRP bridge via BACEN eFX partner enabled
-    traditionalRail: "SWIFT_GPI",
-    xrplSpreadBps: 24,
-    traditionalSpreadBps: 115,
-    xrplEstimatedSec: 26, // 4s XRPL + 22s BACEN PIX/TED eFX settlement
-    traditionalEstimatedSec: 172800, // 48 hours due to Brazilian FX contract registration
-    xrplFixedFeeUsd: "22.00",
-    traditionalFixedFeeUsd: "120.00",
-    liquidityProvider: "BACEN-Authorized eFX & Digital Settlement Institution",
-    offRampRailName: "Brazil PIX Institutional / STR TED",
-    regulatoryNote:
-      "XRP bridgeSupported via BACEN eFX partner with automated IOF/FX registration. Direct USD stablecoin payout to local bank accounts is not enabled in this corridor.",
-  },
-  {
-    id: "corridor-eur-gbp-lhr",
-    name: "European Hub (EHAM) → London Heathrow Slot & Leasing Corridor (EGLL)",
-    sourceCurrency: "EUR",
-    destinationCurrency: "GBP",
-    originHub: "EHAM (Amsterdam Schiphol)",
-    destinationHub: "EGLL (London Heathrow)",
-    destinationCountry: "United Kingdom",
-    aviationUseCase: "Wet-Lease ACMI Contracts & UK Airport Slot Charges",
-    supported: true,
-    xrplBridgeSupported: true,
-    stablecoinSupported: true,
-    traditionalRail: "SWIFT_GPI",
-    xrplSpreadBps: 10,
-    traditionalSpreadBps: 42,
-    xrplEstimatedSec: 11,
-    traditionalEstimatedSec: 28800,
-    xrplFixedFeeUsd: "10.00",
-    traditionalFixedFeeUsd: "55.00",
-    liquidityProvider: "FCA-Registered Institutional ODL Partner",
-    offRampRailName: "UK Faster Payments Service (FPS)",
-    regulatoryNote:
-      "Near-instant EUR→XRP→GBP conversion with UK FPS credit to lessor account.",
+      "$0 transfer fee via XRPL Bridge → Singapore FAST (1.05% profitable SGD spread).",
   },
   {
     id: "corridor-usd-kzt-ala",
@@ -163,15 +340,15 @@ export const AVIATION_SETTLEMENT_CORRIDORS: PaymentCorridorSpec[] = [
     stablecoinSupported: false,
     traditionalRail: "SWIFT_GPI",
     xrplSpreadBps: 0,
-    traditionalSpreadBps: 140,
+    traditionalSpreadBps: 185,
     xrplEstimatedSec: 0,
-    traditionalEstimatedSec: 259200, // 72 hours
+    traditionalEstimatedSec: 259200,
     xrplFixedFeeUsd: "0.00",
-    traditionalFixedFeeUsd: "145.00",
+    traditionalFixedFeeUsd: "0.00",
     liquidityProvider: "No Active Regulated XRPL/KZT Off-Ramp Partner",
     offRampRailName: "Traditional Correspondent Bank SWIFT Only",
     regulatoryNote:
-      "Corridor Not Supported on XRPL Bridge: Insufficient KZT on-ledger orderbook depth and no licensed local fiat off-ramp partner currently integrated. Must route via traditional SWIFT correspondent banking with manual compliance review.",
+      "Corridor Not Supported on XRPL Bridge: Routes via traditional SWIFT correspondent banking with $0 fee and 1.85% FX spread.",
   },
 ];
 
@@ -202,19 +379,23 @@ export function convertCurrencyAmount(
 }
 
 /**
- * Generates an institutional quote for any aviation payment across the modular payment adapters:
- * - XRPL_BRIDGE (XRP On-Demand Liquidity bridge)
- * - RLUSD_STABLECOIN (Regulated USD Stablecoin rail)
- * - SWIFT_GPI / SEPA_INSTANT / FEDWIRE (Traditional banking rails)
+ * Generates a $0 transfer-fee international quote with a profitable FX spread
+ * across all nations (focused on Bahamas, America, South America, and global hubs).
  */
 export function generateModularPaymentQuote(params: {
   sourceCurrency: string;
   destinationCurrency: string;
   sourceAmount: string;
   settlementRail: SettlementRail;
+  isInternational?: boolean;
 }): CurrencyExchangeQuoteRecord {
-  const { sourceCurrency, destinationCurrency, sourceAmount, settlementRail } =
-    params;
+  const {
+    sourceCurrency,
+    destinationCurrency,
+    sourceAmount,
+    settlementRail,
+    isInternational,
+  } = params;
 
   const corridor = AVIATION_SETTLEMENT_CORRIDORS.find(
     (c) =>
@@ -229,11 +410,15 @@ export function generateModularPaymentQuote(params: {
   );
   const midRateNum = Number(baseConversion.midRate);
 
-  let spreadBps = 15;
-  let networkFeeUsd = "0.01";
-  let platformFeeUsd = "14.99";
-  let estimatedTimeSec = 15;
-  let providerName = "AeroSettle XRPL Institutional Liquidity Composite";
+  let spreadBps = getProfitableSpreadBps(
+    sourceCurrency,
+    destinationCurrency,
+    isInternational
+  );
+  const networkFeeUsd = "0.00"; // $0 transfer fee to customer; ledger cost absorbed in spread
+  const platformFeeUsd = "0.00"; // $0 transfer fee
+  let estimatedTimeSec = 12;
+  let providerName = "AeroSettle XRPL Auto-Bridge";
   let bridgeAsset: "XRP" | "RLUSD" | null = null;
   let offRampPartner =
     corridor?.offRampRailName ||
@@ -241,38 +426,33 @@ export function generateModularPaymentQuote(params: {
   let corridorSupported = true;
   let corridorNotes =
     corridor?.regulatoryNote ||
-    "Settled via regulated liquidity provider and local instant clearing rail.";
+    "$0 transfer fee via XRPL Auto-Bridge with competitive international FX spread.";
 
   if (settlementRail === "XRPL_BRIDGE") {
     bridgeAsset = "XRP";
-    spreadBps = corridor ? corridor.xrplSpreadBps : 16;
-    networkFeeUsd = "0.01"; // 12 drops XRP network fee (< $0.0001)
-    platformFeeUsd = corridor ? corridor.xrplFixedFeeUsd : "15.00";
-    estimatedTimeSec = corridor ? corridor.xrplEstimatedSec : 16;
+    spreadBps = corridor?.xrplSpreadBps || spreadBps;
+    estimatedTimeSec = corridor ? corridor.xrplEstimatedSec : 12;
     providerName =
       corridor?.liquidityProvider ||
-      "XRPL On-Demand Liquidity (ODL) Institutional Partner";
+      "XRPL On-Demand Liquidity (ODL) Auto-Bridge";
     if (corridor && !corridor.xrplBridgeSupported) {
       corridorSupported = false;
     }
   } else if (settlementRail === "RLUSD_STABLECOIN") {
     bridgeAsset = "RLUSD";
-    spreadBps = corridor ? Math.max(8, corridor.xrplSpreadBps - 2) : 10;
-    networkFeeUsd = "0.01";
-    platformFeeUsd = "12.00";
-    estimatedTimeSec = 14;
-    providerName = "RLUSD Regulated Stablecoin Settlement Desk";
+    spreadBps = corridor?.xrplSpreadBps || spreadBps;
+    estimatedTimeSec = 10;
+    providerName = "Ripple RLUSD Regulated Stablecoin Rail";
     if (corridor && !corridor.stablecoinSupported) {
       corridorSupported = false;
       corridorNotes =
-        "RLUSD direct local bank off-ramp is not currently enabled in this jurisdiction; select XRPL Bridge (via eFX partner) or SWIFT GPI.";
+        "RLUSD direct local bank off-ramp is not enabled in this jurisdiction; select XRPL Bridge or Bank Wire.";
     }
   } else {
-    // Traditional banking adapter (SWIFT_GPI, SEPA_INSTANT, FEDWIRE)
     bridgeAsset = null;
-    spreadBps = corridor ? corridor.traditionalSpreadBps : 65;
-    networkFeeUsd = settlementRail === "SEPA_INSTANT" ? "15.00" : "45.00";
-    platformFeeUsd = corridor ? corridor.traditionalFixedFeeUsd : "75.00";
+    spreadBps = corridor
+      ? Math.max(spreadBps, corridor.traditionalSpreadBps)
+      : Math.max(spreadBps, 145);
     estimatedTimeSec =
       settlementRail === "SEPA_INSTANT"
         ? 600
@@ -281,17 +461,15 @@ export function generateModularPaymentQuote(params: {
           : corridor?.traditionalEstimatedSec || 86400;
     providerName =
       settlementRail === "SWIFT_GPI"
-        ? "Correspondent Banking Network (SWIFT gpi UETR)"
+        ? "Correspondent Banking Network (SWIFT gpi)"
         : settlementRail === "SEPA_INSTANT"
-          ? "European Banking Clearing (SEPA Instant RT1)"
+          ? "European Banking Clearing (SEPA Instant)"
           : "Federal Reserve Wire Network (Fedwire)";
     offRampPartner = "Direct Correspondent Bank Credit";
   }
 
   const appliedRateNum =
-    sourceCurrency === destinationCurrency
-      ? 1.0
-      : midRateNum * (1 - spreadBps / 10000);
+    spreadBps === 0 ? midRateNum : midRateNum * (1 - spreadBps / 10000);
 
   const srcMoney = DecimalMoney.fromString(sourceAmount);
   const destMoney = srcMoney.multiplyByRate(appliedRateNum.toFixed(8));
@@ -299,8 +477,8 @@ export function generateModularPaymentQuote(params: {
   const platFeeMoney = DecimalMoney.fromString(platformFeeUsd);
   const totalFeeMoney = netFeeMoney.add(platFeeMoney);
 
-  // Compute XRP bridge legs if XRPL_BRIDGE
   const usdEqMoney = DecimalMoney.fromString(baseConversion.usdEquivalent);
+  const spreadRevenueMoney = usdEqMoney.multiplyByBps(spreadBps);
   const xrpUnits = usdEqMoney.multiplyByRate((1 / 2.45).toFixed(8));
 
   return {
@@ -328,6 +506,11 @@ export function generateModularPaymentQuote(params: {
     platformFeeUsd: platFeeMoney.toFixed(2),
     totalFeeUsd: totalFeeMoney.toFixed(2),
     corridorSpreadBps: spreadBps,
+    spreadRevenueUsd: spreadRevenueMoney.toFixed(2),
+    xrplPathSummary:
+      bridgeAsset !== null
+        ? `XRPL Auto-Bridge (${sourceCurrency} → ${bridgeAsset} → ${destinationCurrency})`
+        : `${providerName} (${sourceCurrency} → ${destinationCurrency})`,
     estimatedTimeSec,
     offRampPartner,
     corridorSupported,

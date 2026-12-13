@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { loadDatabase } from "@/db/store";
 import {
   fetchXrplAccountBalance,
+  findXrplCrossCurrencyPaths,
   verifyXrplTransactionOnLedger,
   XRPL_ENDPOINTS,
 } from "@/services/xrpl-service";
@@ -53,6 +54,21 @@ export async function POST(req: NextRequest) {
         db.wallets[0]?.xrpBalanceDrops || "1425000000000"
       );
       return NextResponse.json({ ok: true, accountInfo });
+    }
+
+    if (body.action === "FIND_PATHS") {
+      const paths = await findXrplCrossCurrencyPaths({
+        sourceAccount: String(
+          body.sourceAccount || db.wallets[0].classicAddress
+        ),
+        destinationAccount: String(
+          body.destinationAccount || "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe"
+        ),
+        destinationAmountUsd: String(body.amountUsd || "1000"),
+        destinationCurrency: String(body.destinationCurrency || "BSD"),
+        network,
+      });
+      return NextResponse.json({ ok: true, paths });
     }
 
     return NextResponse.json(

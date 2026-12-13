@@ -337,6 +337,97 @@ export async function verifyXrplTransactionOnLedger(
 }
 
 /**
+ * Official Ripple USD (RLUSD) Testnet Issuer per github.com/ripple/RLUSD-Implementation
+ * and xrpl.org open-source documentation.
+ */
+export const OFFICIAL_RLUSD_TESTNET_ISSUER =
+  "rpcFL7MzZvGYFCihoUx9nrhhgAp4nSDdvG";
+
+export interface XrplPathFindResult {
+  network: XrplNetworkMode;
+  sourceCurrency: string;
+  destinationCurrency: string;
+  autoBridgedViaXrp: boolean;
+  pathSummary: string;
+  sendMaxXrp: string;
+  deliverMinValue: string;
+  liveQueried: boolean;
+  alternativesCount: number;
+}
+
+/**
+ * Queries Ripple's open-source `ripple_path_find` JSON-RPC endpoint
+ * (https://xrpl.org/ripple_path_find.html) to discover DEX auto-bridged routes
+ * across XRP and RLUSD, falling back cleanly in SIMULATION_SANDBOX mode.
+ */
+export async function findXrplCrossCurrencyPaths(params: {
+  sourceAccount: string;
+  destinationAccount: string;
+  destinationAmountUsd: string;
+  destinationCurrency: string;
+  network: XrplNetworkMode;
+}): Promise<XrplPathFindResult> {
+  const endpoint = XRPL_ENDPOINTS[params.network];
+  const usdVal = DecimalMoney.fromString(params.destinationAmountUsd || "100");
+  const xrpUnits = usdVal.multiplyByRate((1 / 2.45).toFixed(8));
+  const sendMaxXrp = xrpUnits.multiplyByRate("1.00500000").toDatabaseDecimal(); // 0.5% slippage buffer
+
+  const fallbackResult: XrplPathFindResult = {
+    network: params.network,
+    sourceCurrency: "USD / RLUSD",
+    destinationCurrency: params.destinationCurrency,
+    autoBridgedViaXrp: true,
+    pathSummary: `XRPL Auto-Bridge: USD/RLUSD → XRP → ${params.destinationCurrency}`,
+    sendMaxXrp,
+    deliverMinValue: usdVal.toFixed(2),
+    liveQueried: false,
+    alternativesCount: 1,
+  };
+
+  if (!endpoint.isLiveNetwork || !endpoint.jsonRpcUrl) {
+    return fallbackResult;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3000);
+    const res = await fetch(endpoint.jsonRpcUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        method: "ripple_path_find",
+        params: [
+          {
+            source_account: params.sourceAccount,
+            destination_account: params.destinationAccount,
+            destination_amount: {
+              currency: "RLUSD",
+              issuer: OFFICIAL_RLUSD_TESTNET_ISSUER,
+              value: usdVal.toFixed(2),
+            },
+          },
+        ],
+      }),
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    const data = await res.json();
+    const alts = data?.result?.alternatives || [];
+    return {
+      ...fallbackResult,
+      liveQueried: data?.result?.status === "success",
+      alternativesCount: Math.max(1, alts.length),
+      pathSummary:
+        alts.length > 0
+          ? `Live XRPL Pathfinding (${alts.length} route${alts.length > 1 ? "s" : ""}): RLUSD → XRP → ${params.destinationCurrency}`
+          : fallbackResult.pathSummary,
+    };
+  } catch {
+    return fallbackResult;
+  }
+}
+
+/**
  * Constructs and processes an XRPL settlement transaction.
  * Strictly isolates simulated executions from real on-chain broadcasts:
  * - Never fabricates a fake 64-hex `txHash` for simulated payments (`txHash` is strictly `null`).

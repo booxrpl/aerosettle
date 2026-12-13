@@ -20,9 +20,9 @@ import {
 } from "../src/app/api/platform/route";
 import { GET as getXrpl, POST as postXrpl } from "../src/app/api/xrpl/route";
 import {
-  GET as getMoonPay,
-  POST as postMoonPay,
-} from "../src/app/api/moonpay/route";
+  GET as getCoinbase,
+  POST as postCoinbase,
+} from "../src/app/api/coinbase/route";
 
 async function runAcceptanceSuite() {
   console.log("=== AEROSETTLE ACCEPTANCE & ARCHITECTURE TEST SUITE ===");
@@ -192,8 +192,29 @@ async function runAcceptanceSuite() {
   const initialRes = await getPlatform();
   const initialData = await initialRes.json();
   assert.strictEqual(initialRes.status, 200);
-  assert.strictEqual(initialData.beneficiaries.length, 6);
+  assert.strictEqual(initialData.beneficiaries.length, 12);
   assert.strictEqual(initialData.invoices.length, 5);
+
+  // Verify $0 transfer fee & profitable Western Hemisphere spread (Bahamas BSD & Colombia COP)
+  const bsdQuote = generateModularPaymentQuote({
+    sourceCurrency: "USD",
+    destinationCurrency: "BSD",
+    sourceAmount: "10000.00",
+    settlementRail: "XRPL_BRIDGE",
+  });
+  assert.strictEqual(bsdQuote.totalFeeUsd, "0.00");
+  assert.strictEqual(bsdQuote.corridorSpreadBps, 95);
+  assert.strictEqual(bsdQuote.spreadRevenueUsd, "95.00");
+
+  const copQuote = generateModularPaymentQuote({
+    sourceCurrency: "USD",
+    destinationCurrency: "COP",
+    sourceAmount: "10000.00",
+    settlementRail: "XRPL_BRIDGE",
+  });
+  assert.strictEqual(copQuote.totalFeeUsd, "0.00");
+  assert.strictEqual(copQuote.corridorSpreadBps, 150);
+  assert.strictEqual(copQuote.spreadRevenueUsd, "150.00");
 
   // Create a payment linked to invoice inv_dxb_fuel_101 and settle immediately
   const payRes = await postPlatform(
@@ -250,49 +271,82 @@ async function runAcceptanceSuite() {
   const xrplVerifyJson = await xrplVerifyRes.json();
   assert.strictEqual(xrplVerifyJson.verification.verifiedOnChain, false);
 
-  // Test RECEIVE_PAYMENT action (inbound receipt creation)
-  const rcvRes = await postPlatform(
+  // Test Ripple open-source pathfinding (FIND_PATHS)
+  const xrplPathRes = await postXrpl(
+    new NextRequest("http://localhost:3070/api/xrpl", {
+      method: "POST",
+      body: JSON.stringify({
+        action: "FIND_PATHS",
+        amountUsd: "10000.00",
+        destinationCurrency: "BSD",
+      }),
+    })
+  );
+  const xrplPathJson = await xrplPathRes.json();
+  assert.strictEqual(xrplPathRes.status, 200);
+  assert.strictEqual(xrplPathJson.paths.autoBridgedViaXrp, true);
+
+  // Test Receiver Payment Request -> Sender MUST approve first
+  const reqRes = await postPlatform(
     new NextRequest("http://localhost:3070/api/platform", {
       method: "POST",
       body: JSON.stringify({
-        action: "RECEIVE_PAYMENT",
-        senderName: "Delta Charter Ops",
+        action: "CREATE_PAYMENT_REQUEST",
+        direction: "OUTBOUND_FROM_US",
+        payerName: "Bahamasair Charter Ops",
         amount: "12500.00",
-        currency: "USD",
-        airportIcao: "KATL",
-        memoText: "Charter fuel reimbursement",
+        currency: "BSD",
+        airportIcao: "MYNN",
+        memoText: "Nassau ramp & jet fuel",
       }),
     })
   );
-  const rcvJson = await rcvRes.json();
-  assert.strictEqual(rcvRes.status, 200);
-  assert.strictEqual(rcvJson.transaction.direction, "RECEIVED");
-  assert.strictEqual(rcvJson.transaction.usdEquivalent, "12500.00");
+  const reqJson = await reqRes.json();
+  assert.strictEqual(reqRes.status, 200);
+  assert.strictEqual(reqJson.request.status, "PENDING_SENDER_APPROVAL");
 
-  // Test MoonPay Deposit & Bank Cash Out (/api/moonpay)
-  const mpGetRes = await getMoonPay();
-  assert.strictEqual(mpGetRes.status, 200);
-
-  const mpDepRes = await postMoonPay(
-    new NextRequest("http://localhost:3070/api/moonpay", {
+  const approveReqRes = await postPlatform(
+    new NextRequest("http://localhost:3070/api/platform", {
       method: "POST",
       body: JSON.stringify({
-        action: "RECORD_MOONPAY_TRANSFER",
+        action: "APPROVE_OR_DECLINE_REQUEST",
+        requestId: reqJson.request.id,
+        decision: "APPROVED",
+      }),
+    })
+  );
+  const approveReqJson = await approveReqRes.json();
+  assert.strictEqual(approveReqRes.status, 200);
+  assert.strictEqual(approveReqJson.request.status, "APPROVED_AND_PAID");
+  assert.strictEqual(approveReqJson.transaction.direction, "RECEIVED");
+  assert.strictEqual(approveReqJson.transaction.feeAmountUsd, "0.00");
+
+  // Test Coinbase Business Deposit & Bank Cash Out (/api/coinbase)
+  const cbGetRes = await getCoinbase();
+  assert.strictEqual(cbGetRes.status, 200);
+  const cbGetJson = await cbGetRes.json();
+  assert.strictEqual(cbGetJson.provider, "Coinbase Business");
+
+  const cbDepRes = await postCoinbase(
+    new NextRequest("http://localhost:3070/api/coinbase", {
+      method: "POST",
+      body: JSON.stringify({
+        action: "RECORD_COINBASE_TRANSFER",
         flow: "DEPOSIT",
         amountUsd: "5000.00",
-        paymentMethod: "Apple Pay",
+        paymentMethod: "Bank Transfer (ACH)",
       }),
     })
   );
-  const mpDepJson = await mpDepRes.json();
-  assert.strictEqual(mpDepRes.status, 200);
-  assert.strictEqual(mpDepJson.transaction.direction, "RECEIVED");
+  const cbDepJson = await cbDepRes.json();
+  assert.strictEqual(cbDepRes.status, 200);
+  assert.strictEqual(cbDepJson.transaction.direction, "RECEIVED");
 
-  const mpWithRes = await postMoonPay(
-    new NextRequest("http://localhost:3070/api/moonpay", {
+  const cbWithRes = await postCoinbase(
+    new NextRequest("http://localhost:3070/api/coinbase", {
       method: "POST",
       body: JSON.stringify({
-        action: "RECORD_MOONPAY_TRANSFER",
+        action: "RECORD_COINBASE_TRANSFER",
         flow: "WITHDRAW",
         amountUsd: "2500.00",
         bankName: "Chase Business Checking",
@@ -300,10 +354,10 @@ async function runAcceptanceSuite() {
       }),
     })
   );
-  const mpWithJson = await mpWithRes.json();
-  assert.strictEqual(mpWithRes.status, 200);
-  assert.strictEqual(mpWithJson.transaction.direction, "SENT");
-  assert.ok(mpWithJson.transaction.recipientName.includes("4821"));
+  const cbWithJson = await cbWithRes.json();
+  assert.strictEqual(cbWithRes.status, 200);
+  assert.strictEqual(cbWithJson.transaction.direction, "SENT");
+  assert.ok(cbWithJson.transaction.recipientName.includes("4821"));
 
   // Reset back to clean initial demo state
   await postPlatform(

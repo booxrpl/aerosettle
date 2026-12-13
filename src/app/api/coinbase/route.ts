@@ -1,41 +1,32 @@
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "crypto";
 import { DecimalMoney } from "@/lib/decimal";
 import { appendAuditLog, loadDatabase, saveDatabase } from "@/db/store";
 import { TransactionLedgerRecord } from "@/types/aerosettle";
 
-function getMoonPayConfig() {
-  const apiKey =
-    process.env.NEXT_PUBLIC_MOONPAY_API_KEY ||
-    process.env.MOONPAY_API_KEY ||
+function getCoinbaseConfig() {
+  const cdpApiKey =
+    process.env.COINBASE_CDP_API_KEY ||
+    process.env.NEXT_PUBLIC_COINBASE_CDP_API_KEY ||
     "";
-  const secretKey = process.env.MOONPAY_SECRET_KEY || "";
-  const isSandbox = !apiKey || apiKey.startsWith("pk_test_");
+  const cdpApiSecret = process.env.COINBASE_CDP_API_SECRET || "";
+  const businessAccountId = process.env.COINBASE_BUSINESS_ACCOUNT_ID || "";
 
   return {
-    configured: Boolean(apiKey),
-    apiKey,
-    secretKey,
-    isSandbox,
-    environment: isSandbox ? "sandbox" : "production",
+    configured: Boolean(cdpApiKey && cdpApiSecret),
+    hasKeyOnly: Boolean(cdpApiKey),
+    cdpApiKey,
+    businessAccountId,
+    environment: cdpApiKey ? "production" : "sandbox",
   };
 }
 
-function signMoonPayUrl(rawUrl: string, secretKey: string): string {
-  if (!secretKey) return rawUrl;
-  const search = new URL(rawUrl).search;
-  const signature = crypto
-    .createHmac("sha256", secretKey)
-    .update(search)
-    .digest("base64");
-  return `${rawUrl}&signature=${encodeURIComponent(signature)}`;
-}
-
 export async function GET() {
-  const cfg = getMoonPayConfig();
+  const cfg = getCoinbaseConfig();
   return NextResponse.json({
+    provider: "Coinbase Business",
     configured: cfg.configured,
     environment: cfg.environment,
+    supportedRails: ["ACH", "Fedwire", "Debit Card", "Apple Pay"],
   });
 }
 
@@ -43,10 +34,10 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const { action } = body;
-    const cfg = getMoonPayConfig();
+    const cfg = getCoinbaseConfig();
     const db = loadDatabase();
 
-    if (action === "CREATE_WIDGET_URL") {
+    if (action === "CREATE_CDP_SESSION") {
       const flow = body.flow === "SELL" ? "SELL" : "BUY";
       const amountUsd = DecimalMoney.fromString(
         String(body.amountUsd || "1000")
@@ -58,55 +49,42 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      if (!cfg.hasKeyOnly) {
+        return NextResponse.json({
+          configured: false,
+          environment: "sandbox",
+          sessionUrl: null,
+        });
+      }
+
       const walletAddress =
         db.wallets?.[0]?.classicAddress ||
         "rAtlasGlobalTreasury9921XRPkL8mN2";
 
-      if (!cfg.configured) {
-        return NextResponse.json({
-          configured: false,
-          environment: "sandbox",
-          widgetUrl: null,
-        });
-      }
-
+      // Coinbase Developer Platform (CDP) Onramp & Offramp hosted endpoints
       const baseHost =
         flow === "BUY"
-          ? cfg.isSandbox
-            ? "https://buy-sandbox.moonpay.com"
-            : "https://buy.moonpay.com"
-          : cfg.isSandbox
-            ? "https://sell-sandbox.moonpay.com"
-            : "https://sell.moonpay.com";
+          ? "https://pay.coinbase.com/buy/select-asset"
+          : "https://pay.coinbase.com/v3/sell/input";
 
       const params = new URLSearchParams();
-      params.set("apiKey", cfg.apiKey);
-      params.set("theme", "light");
-      params.set("colorCode", "#6D28D9");
-
-      if (flow === "BUY") {
-        params.set("currencyCode", "xrp");
-        params.set("baseCurrencyCode", "usd");
-        params.set("baseCurrencyAmount", amountUsd.toFixed(2));
-        params.set("walletAddress", walletAddress);
-      } else {
-        params.set("baseCurrencyCode", "xrp");
-        params.set("quoteCurrencyCode", "usd");
-        params.set("quoteCurrencyAmount", amountUsd.toFixed(2));
-        params.set("refundWalletAddress", walletAddress);
-      }
-
-      const rawUrl = `${baseHost}?${params.toString()}`;
-      const widgetUrl = signMoonPayUrl(rawUrl, cfg.secretKey);
+      params.set("appId", cfg.cdpApiKey);
+      params.set(
+        "addresses",
+        JSON.stringify({ [walletAddress]: ["ripple"] })
+      );
+      params.set("assets", JSON.stringify(["XRP", "USDC"]));
+      params.set("presetFiatAmount", amountUsd.toFixed(2));
+      params.set("fiatCurrency", "USD");
 
       return NextResponse.json({
         configured: true,
         environment: cfg.environment,
-        widgetUrl,
+        sessionUrl: `${baseHost}?${params.toString()}`,
       });
     }
 
-    if (action === "RECORD_MOONPAY_TRANSFER") {
+    if (action === "RECORD_COINBASE_TRANSFER") {
       const flow = body.flow === "WITHDRAW" ? "WITHDRAW" : "DEPOSIT";
       const amountMoney = DecimalMoney.fromString(
         String(body.amountUsd || "0")
@@ -139,13 +117,17 @@ export async function POST(req: NextRequest) {
       const nowIso = new Date().toISOString();
       const randDigits = Math.floor(10000 + Math.random() * 89999);
       const isDeposit = flow === "DEPOSIT";
-      const paymentMethod = String(body.paymentMethod || "Debit Card");
-      const bankName = String(body.bankName || "Chase Business Checking").trim();
+      const paymentMethod = String(body.paymentMethod || "Bank Transfer (ACH)");
+      const bankName = String(
+        body.bankName || "Chase Business Checking"
+      ).trim();
       const accountLast4 = String(body.accountLast4 || "4821")
         .replace(/\D/g, "")
         .slice(-4)
         .padStart(4, "0");
-      const speedLabel = String(body.payoutSpeed || "Instant Bank Payout");
+      const speedLabel = String(
+        body.payoutSpeed || "Instant Bank Payout"
+      );
 
       const updatedBalance = isDeposit
         ? currentBalance.add(amountMoney)
@@ -155,20 +137,22 @@ export async function POST(req: NextRequest) {
       usdAcc.usdEquivalent = updatedBalance.toFixed(2);
       usdAcc.lastSyncedAt = nowIso;
 
-      const refPrefix = isDeposit ? "MP-IN" : "MP-OUT";
-      const txRef = `TXN-MP-${randDigits}`;
+      const refPrefix = isDeposit ? "CB-IN" : "CB-OUT";
+      const txRef = `TXN-CB-${randDigits}`;
       const payRef = `${refPrefix}-2026-${randDigits}`;
 
       const txRecord: TransactionLedgerRecord = {
-        id: `tx_mp_${Date.now()}`,
+        id: `tx_cb_${Date.now()}`,
         transactionReference: txRef,
         direction: isDeposit ? "RECEIVED" : "SENT",
-        paymentId: `pay_mp_${Date.now()}`,
+        paymentId: `pay_cb_${Date.now()}`,
         paymentReference: payRef,
         companyId: db.company.id,
-        beneficiaryId: isDeposit ? "moonpay_onramp" : "moonpay_offramp",
+        beneficiaryId: isDeposit
+          ? "coinbase_business_onramp"
+          : "coinbase_business_offramp",
         senderName: isDeposit
-          ? `MoonPay Deposit (${paymentMethod})`
+          ? `Coinbase Business (${paymentMethod})`
           : db.company.legalName,
         recipientName: isDeposit
           ? db.company.legalName
@@ -177,8 +161,8 @@ export async function POST(req: NextRequest) {
         recipientCategory: "AIRPORT_AUTHORITY",
         airportIcao: db.company.primaryHubAirport || "KJFK",
         memoText: isDeposit
-          ? `MoonPay Deposit into AeroSettle via ${paymentMethod}`
-          : `MoonPay Cash Out to ${bankName} •••• ${accountLast4} (${speedLabel})`,
+          ? `Coinbase Business Deposit into AeroSettle via ${paymentMethod}`
+          : `Coinbase Business Cash Out to ${bankName} •••• ${accountLast4} (${speedLabel})`,
         sourceCurrency: "USD",
         sourceAmount: amountMoney.toFixed(2),
         destinationCurrency: "USD",
@@ -186,17 +170,19 @@ export async function POST(req: NextRequest) {
         usdEquivalent: amountMoney.toFixed(2),
         exchangeRate: "1.000000",
         feeAmountUsd: "0.00",
+        spreadBps: 0,
+        spreadRevenueUsd: "0.00",
         settlementRail: isDeposit ? "XRPL_BRIDGE" : "FEDWIRE",
         status: "COMPLETED",
         executionClassification: cfg.configured
           ? "COMPLETED_EXTERNAL_FIAT_SETTLEMENT"
           : "SIMULATED_PAYMENT",
-        settlementDurationSec: isDeposit ? 12 : 18,
-        externalBankRef: `MOONPAY-${isDeposit ? "ONRAMP" : "OFFRAMP"}-${randDigits}`,
+        settlementDurationSec: isDeposit ? 8 : 14,
+        externalBankRef: `CB-BIZ-${isDeposit ? "ONRAMP" : "PAYOUT"}-${randDigits}`,
         xrplTxHash: null,
         simulationTraceId: cfg.configured
           ? null
-          : `SIM-MOONPAY-${randDigits}`,
+          : `SIM-CB-BIZ-${randDigits}`,
         createdAt: nowIso,
         settledAt: nowIso,
       };
@@ -205,13 +191,13 @@ export async function POST(req: NextRequest) {
 
       appendAuditLog(db, {
         action: isDeposit
-          ? "MOONPAY_DEPOSIT_COMPLETED"
-          : "MOONPAY_BANK_CASHOUT_COMPLETED",
+          ? "COINBASE_BUSINESS_DEPOSIT_COMPLETED"
+          : "COINBASE_BUSINESS_BANK_CASHOUT_COMPLETED",
         entityType: "PAYMENT",
         entityId: txRecord.id,
         summary: isDeposit
-          ? `MoonPay deposit of $${amountMoney.toFixed(2)} USD via ${paymentMethod} credited to AeroSettle.`
-          : `MoonPay bank cash-out of $${amountMoney.toFixed(2)} USD sent to ${bankName} (•••• ${accountLast4}).`,
+          ? `Coinbase Business deposit of $${amountMoney.toFixed(2)} USD via ${paymentMethod} credited to AeroSettle.`
+          : `Coinbase Business bank payout of $${amountMoney.toFixed(2)} USD sent to ${bankName} (•••• ${accountLast4}).`,
       });
 
       saveDatabase(db);
@@ -230,7 +216,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          err instanceof Error ? err.message : "MoonPay request failed.",
+          err instanceof Error
+            ? err.message
+            : "Coinbase Business request failed.",
       },
       { status: 500 }
     );

@@ -24,7 +24,9 @@ import {
   ExecutionClassification,
   InvoiceLineItemRecord,
   InvoiceRecord,
+  PaymentCorridorSpec,
   PaymentRecord,
+  PaymentRequestRecord,
   SettlementRail,
   TransactionLedgerRecord,
   XrplNetworkMode,
@@ -80,10 +82,16 @@ export async function GET() {
     completedCount > 0 ? Math.round(totalSettlementSec / completedCount) : 15;
 
   let totalReceivedUsd = DecimalMoney.zero();
+  let totalSpreadRevenueUsd = DecimalMoney.zero();
   for (const tx of db.transactions) {
     if (tx.direction === "RECEIVED" && tx.status === "COMPLETED") {
       totalReceivedUsd = totalReceivedUsd.add(
         DecimalMoney.fromString(tx.usdEquivalent)
+      );
+    }
+    if (tx.spreadRevenueUsd && tx.status === "COMPLETED") {
+      totalSpreadRevenueUsd = totalSpreadRevenueUsd.add(
+        DecimalMoney.fromString(tx.spreadRevenueUsd)
       );
     }
   }
@@ -98,6 +106,7 @@ export async function GET() {
       totalVolumeUsd: totalVolumeUsd.toFixed(2),
       totalPaymentsSentUsd: totalVolumeUsd.toFixed(2),
       totalPaymentsReceivedUsd: totalReceivedUsd.toFixed(2),
+      totalSpreadRevenueUsd: totalSpreadRevenueUsd.toFixed(2),
       completedPaymentsCount: completedCount,
       pendingPaymentsCount: pendingCount,
       averageSettlementSec: avgSettlementSec,
@@ -208,6 +217,7 @@ export async function POST(req: NextRequest) {
           body.destinationCurrency || beneficiary.defaultCurrency,
         sourceAmount: sourceAmountMoney.toFixed(2),
         settlementRail,
+        isInternational: beneficiary.countryCode !== "US",
       });
 
       if (!quote.corridorSupported) {
@@ -374,6 +384,8 @@ export async function POST(req: NextRequest) {
           usdEquivalent: newPayment.usdEquivalent,
           exchangeRate: newPayment.exchangeRate,
           feeAmountUsd: newPayment.totalFeeUsd,
+          spreadBps: quote.corridorSpreadBps,
+          spreadRevenueUsd: quote.spreadRevenueUsd || "0.00",
           settlementRail: newPayment.settlementRail,
           status: "COMPLETED",
           executionClassification: newPayment.executionClassification,
@@ -918,6 +930,200 @@ export async function POST(req: NextRequest) {
 
       saveDatabase(db);
       return NextResponse.json({ ok: true, transaction: txRecord });
+    }
+
+    if (action === "CREATE_PAYMENT_REQUEST") {
+      const payerName = String(body.payerName || "").trim();
+      const requesterName = String(
+        body.requesterName || db.company.legalName
+      ).trim();
+      const direction: PaymentRequestRecord["direction"] =
+        body.direction === "INBOUND_TO_US"
+          ? "INBOUND_TO_US"
+          : "OUTBOUND_FROM_US";
+
+      if (!payerName) {
+        return NextResponse.json(
+          { error: "Sender / payer name is required to send a request." },
+          { status: 400 }
+        );
+      }
+
+      const amountMoney = DecimalMoney.fromString(String(body.amount || "0"));
+      if (!amountMoney.greaterThan(DecimalMoney.zero())) {
+        return NextResponse.json(
+          { error: "Requested amount must be greater than zero." },
+          { status: 400 }
+        );
+      }
+
+      const currency = String(body.currency || "USD").toUpperCase();
+      const conv = convertCurrencyAmount(
+        amountMoney.toFixed(2),
+        currency,
+        "USD"
+      );
+
+      const nowIso = new Date().toISOString();
+      const reqRef = `REQ-2026-${Math.floor(4500 + Math.random() * 5400)}`;
+      const newRequest: PaymentRequestRecord = {
+        id: `req_${Date.now()}`,
+        requestReference: reqRef,
+        direction,
+        requesterName,
+        payerName,
+        airportIcao: String(
+          body.airportIcao || db.company.primaryHubAirport || "KJFK"
+        ).toUpperCase(),
+        aircraftTailNumber: body.aircraftTailNumber || undefined,
+        currency,
+        amount: amountMoney.toFixed(2),
+        usdEquivalent: conv.usdEquivalent,
+        memoText:
+          String(body.memoText || "").trim() ||
+          `Payment request from ${requesterName}`,
+        status: "PENDING_SENDER_APPROVAL",
+        createdAt: nowIso,
+      };
+
+      if (!db.paymentRequests) db.paymentRequests = [];
+      db.paymentRequests.unshift(newRequest);
+
+      appendAuditLog(db, {
+        action: "PAYMENT_REQUEST_SENT_AWAITING_SENDER",
+        entityType: "PAYMENT",
+        entityId: newRequest.id,
+        summary: `Receiver ${requesterName} sent ${reqRef} (${currency} ${amountMoney.toFixed(2)}) to sender ${payerName}. Awaiting sender approval.`,
+      });
+
+      saveDatabase(db);
+      return NextResponse.json({ ok: true, request: newRequest });
+    }
+
+    if (action === "APPROVE_OR_DECLINE_REQUEST") {
+      const requestItem = (db.paymentRequests || []).find(
+        (r) => r.id === body.requestId
+      );
+      if (!requestItem) {
+        return NextResponse.json(
+          { error: "Payment request not found." },
+          { status: 404 }
+        );
+      }
+      if (requestItem.status !== "PENDING_SENDER_APPROVAL") {
+        return NextResponse.json(
+          { error: "This payment request has already been processed." },
+          { status: 400 }
+        );
+      }
+
+      const decision =
+        body.decision === "DECLINED" ? "DECLINED" : "APPROVED";
+      const nowIso = new Date().toISOString();
+
+      if (decision === "DECLINED") {
+        requestItem.status = "DECLINED";
+        requestItem.decidedAt = nowIso;
+        appendAuditLog(db, {
+          action: "PAYMENT_REQUEST_DECLINED_BY_SENDER",
+          entityType: "PAYMENT",
+          entityId: requestItem.id,
+          summary: `Sender ${requestItem.payerName} declined payment request ${requestItem.requestReference}.`,
+        });
+        saveDatabase(db);
+        return NextResponse.json({ ok: true, request: requestItem });
+      }
+
+      // Sender approved! Settle with $0 transfer fee + profitable international FX spread
+      const isInboundToUs = requestItem.direction === "INBOUND_TO_US";
+      const quote = generateModularPaymentQuote({
+        sourceCurrency: "USD",
+        destinationCurrency: requestItem.currency,
+        sourceAmount: requestItem.usdEquivalent,
+        settlementRail: "XRPL_BRIDGE",
+        isInternational:
+          requestItem.currency !== "USD" ||
+          requestItem.airportIcao.startsWith("MY") ||
+          !requestItem.airportIcao.startsWith("K"),
+      });
+
+      const usdAcc = db.treasuryAccounts.find((a) => a.currency === "USD");
+      if (usdAcc && isInboundToUs) {
+        const curBal = DecimalMoney.fromString(usdAcc.availableBalance);
+        const amt = DecimalMoney.fromString(requestItem.usdEquivalent);
+        if (amt.greaterThan(curBal)) {
+          return NextResponse.json(
+            { error: "Insufficient balance to approve this payment request." },
+            { status: 400 }
+          );
+        }
+        const nextBal = curBal.subtract(amt);
+        usdAcc.availableBalance = nextBal.toFixed(2);
+        usdAcc.usdEquivalent = nextBal.toFixed(2);
+        usdAcc.lastSyncedAt = nowIso;
+      } else if (usdAcc && !isInboundToUs) {
+        const curBal = DecimalMoney.fromString(usdAcc.availableBalance);
+        const amt = DecimalMoney.fromString(requestItem.usdEquivalent);
+        const nextBal = curBal.add(amt);
+        usdAcc.availableBalance = nextBal.toFixed(2);
+        usdAcc.usdEquivalent = nextBal.toFixed(2);
+        usdAcc.lastSyncedAt = nowIso;
+      }
+
+      const txRef = `TXN-AS-${requestItem.requestReference.replace("REQ-", "")}`;
+      const txRecord: TransactionLedgerRecord = {
+        id: `tx_req_${Date.now()}`,
+        transactionReference: txRef,
+        direction: isInboundToUs ? "SENT" : "RECEIVED",
+        paymentId: `pay_req_${Date.now()}`,
+        paymentReference: requestItem.requestReference,
+        companyId: db.company.id,
+        beneficiaryId: "payment_request",
+        senderName: requestItem.payerName,
+        recipientName: requestItem.requesterName,
+        recipientCountry: "Western Hemisphere",
+        recipientCategory: "FUEL_SUPPLIER",
+        airportIcao: requestItem.airportIcao,
+        aircraftTailNumber: requestItem.aircraftTailNumber,
+        memoText: requestItem.memoText,
+        sourceCurrency: "USD",
+        sourceAmount: requestItem.usdEquivalent,
+        destinationCurrency: requestItem.currency,
+        destinationAmount: quote.destinationAmount,
+        usdEquivalent: requestItem.usdEquivalent,
+        exchangeRate: quote.appliedRate,
+        feeAmountUsd: "0.00",
+        spreadBps: quote.corridorSpreadBps,
+        spreadRevenueUsd: quote.spreadRevenueUsd || "0.00",
+        settlementRail: "XRPL_BRIDGE",
+        status: "COMPLETED",
+        executionClassification: "SIMULATED_PAYMENT",
+        settlementDurationSec: quote.estimatedTimeSec,
+        externalBankRef: `XRPL-REQ-${Date.now().toString().slice(-6)}`,
+        xrplTxHash: null,
+        simulationTraceId: `SIM-XRPL-REQ-${Date.now().toString().slice(-6)}`,
+        createdAt: nowIso,
+        settledAt: nowIso,
+      };
+
+      db.transactions.unshift(txRecord);
+      requestItem.status = "APPROVED_AND_PAID";
+      requestItem.decidedAt = nowIso;
+      requestItem.matchedTransactionId = txRecord.id;
+
+      appendAuditLog(db, {
+        action: "PAYMENT_REQUEST_APPROVED_BY_SENDER",
+        entityType: "PAYMENT",
+        entityId: requestItem.id,
+        summary: `Sender ${requestItem.payerName} approved ${requestItem.requestReference} ($${requestItem.usdEquivalent} USD, $0 fee, spread ${quote.corridorSpreadBps} bps / $${quote.spreadRevenueUsd}).`,
+      });
+
+      saveDatabase(db);
+      return NextResponse.json({
+        ok: true,
+        request: requestItem,
+        transaction: txRecord,
+      });
     }
 
     return NextResponse.json(

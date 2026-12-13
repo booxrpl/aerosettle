@@ -208,6 +208,8 @@ export interface CurrencyExchangeQuoteRecord {
   platformFeeUsd: string;
   totalFeeUsd: string;
   corridorSpreadBps: number;
+  spreadRevenueUsd?: string;
+  xrplPathSummary?: string;
   estimatedTimeSec: number;
   offRampPartner: string;
   corridorSupported: boolean;
@@ -318,6 +320,8 @@ export interface TransactionLedgerRecord {
   usdEquivalent: string;
   exchangeRate: string;
   feeAmountUsd: string;
+  spreadBps?: number;
+  spreadRevenueUsd?: string;
   settlementRail: SettlementRail;
   status: PaymentStatus;
   executionClassification: ExecutionClassification;
@@ -404,6 +408,24 @@ export interface AuditLogRecord {
   metadataJson: string;
   integrityHash: string;
   createdAt: string;
+}
+
+export interface PaymentRequestRecord {
+  id: string;
+  requestReference: string;
+  direction: "INBOUND_TO_US" | "OUTBOUND_FROM_US";
+  requesterName: string;
+  payerName: string;
+  airportIcao: string;
+  aircraftTailNumber?: string;
+  currency: string;
+  amount: string;
+  usdEquivalent: string;
+  memoText?: string;
+  status: "PENDING_SENDER_APPROVAL" | "APPROVED_AND_PAID" | "DECLINED";
+  matchedTransactionId?: string;
+  createdAt: string;
+  decidedAt?: string;
 }
 
 export interface NotificationRecord {

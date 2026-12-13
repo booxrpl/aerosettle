@@ -10,6 +10,7 @@ import {
   InvoiceRecord,
   NotificationRecord,
   PaymentRecord,
+  PaymentRequestRecord,
   RolePermissionRecord,
   TransactionLedgerRecord,
   TreasuryAccountRecord,
@@ -39,6 +40,7 @@ export interface AeroSettleDatabaseState {
   wallets: WalletReferenceRecord[];
   auditLogs: AuditLogRecord[];
   notifications: NotificationRecord[];
+  paymentRequests: PaymentRequestRecord[];
 }
 
 const DATA_DIR = path.join(process.cwd(), "data");
@@ -224,6 +226,207 @@ export function createInitialSeedDatabase(): AeroSettleDatabaseState {
   ];
 
   const beneficiaries: BeneficiaryRecord[] = [
+    {
+      id: "ben_bahamas_fbo_07",
+      companyId,
+      legalName: "Nassau Jet Aviation & Fuel Services Ltd.",
+      tradingName: "Nassau Jet Aviation FBO (Bahamas)",
+      countryCode: "BS",
+      countryName: "Bahamas",
+      city: "Nassau",
+      airportIcao: "MYNN",
+      category: "FUEL_SUPPLIER",
+      defaultCurrency: "BSD",
+      ibanOrAccount: "BS11CBOB000192837465",
+      swiftBic: "ROYCBSNSXXX",
+      bankName: "RBC Royal Bank Bahamas Aviation",
+      xrplDestinationAddr: "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh",
+      xrplDestinationTag: 242001,
+      supportedRails: ["XRPL_BRIDGE", "RLUSD_STABLECOIN", "SWIFT_GPI"],
+      contactName: "Devon Rolle",
+      contactEmail: "dispatch@nassaujet-mynn.demo",
+      contactPhone: "+1 242 555 0144",
+      verificationStatus: "VERIFIED",
+      sanctionsStatus: "CLEARED",
+      lastScreenedAt: "2026-12-10T06:00:00Z",
+      supplierProfile: {
+        iataFuelCode: "NAS-FBO-01",
+        groundHandlingStations: ["MYNN", "MYGF", "MYEH"],
+        paymentTermsDays: 14,
+        preferredSettlementRail: "XRPL_BRIDGE",
+        lifetimeVolumeUsd: "980000.00",
+        averageSettlementSec: 8,
+        reliabilityScore: "99.90",
+      },
+      createdAt: "2026-04-01T10:00:00Z",
+    },
+    {
+      id: "ben_usa_miami_08",
+      companyId,
+      legalName: "Miami Executive Aviation Hub LLC",
+      tradingName: "Miami Executive Jet Center (USA)",
+      countryCode: "US",
+      countryName: "United States",
+      city: "Miami",
+      airportIcao: "KMIA",
+      category: "GROUND_HANDLING",
+      defaultCurrency: "USD",
+      ibanOrAccount: "US89021000021884920",
+      swiftBic: "CHASUS33XXX",
+      bankName: "JPMorgan Chase Aviation Desk",
+      xrplDestinationAddr: "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe",
+      xrplDestinationTag: 305001,
+      supportedRails: ["XRPL_BRIDGE", "RLUSD_STABLECOIN", "FEDWIRE"],
+      contactName: "Carlos Mendez",
+      contactEmail: "ar@miamiexec-kmia.demo",
+      contactPhone: "+1 305 555 0198",
+      verificationStatus: "VERIFIED",
+      sanctionsStatus: "CLEARED",
+      lastScreenedAt: "2026-12-10T06:00:00Z",
+      supplierProfile: {
+        groundHandlingStations: ["KMIA", "KFLL", "KOPF"],
+        paymentTermsDays: 15,
+        preferredSettlementRail: "XRPL_BRIDGE",
+        lifetimeVolumeUsd: "3120000.00",
+        averageSettlementSec: 6,
+        reliabilityScore: "99.95",
+      },
+      createdAt: "2026-04-05T10:00:00Z",
+    },
+    {
+      id: "ben_colombia_fuel_09",
+      companyId,
+      legalName: "Andes Jet Fuel & Cargo S.A.S.",
+      tradingName: "Bogotá El Dorado Aviation Fuel",
+      countryCode: "CO",
+      countryName: "Colombia",
+      city: "Bogotá",
+      airportIcao: "SKBO",
+      category: "FUEL_SUPPLIER",
+      defaultCurrency: "COP",
+      ibanOrAccount: "CO4400070001928374",
+      swiftBic: "COLOCOBMXXX",
+      bankName: "Bancolombia Corporate FX",
+      xrplDestinationAddr: "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH",
+      xrplDestinationTag: 571001,
+      supportedRails: ["XRPL_BRIDGE", "RLUSD_STABLECOIN", "SWIFT_GPI"],
+      contactName: "Sofía Restrepo",
+      contactEmail: "tesoreria@andesfuel-skbo.demo",
+      contactPhone: "+57 1 555 0182",
+      verificationStatus: "VERIFIED",
+      sanctionsStatus: "CLEARED",
+      lastScreenedAt: "2026-12-10T06:00:00Z",
+      supplierProfile: {
+        iataFuelCode: "BOG-JETA1-02",
+        groundHandlingStations: ["SKBO", "SKRG", "SKCG"],
+        paymentTermsDays: 15,
+        preferredSettlementRail: "XRPL_BRIDGE",
+        lifetimeVolumeUsd: "1640000.00",
+        averageSettlementSec: 14,
+        reliabilityScore: "99.60",
+      },
+      createdAt: "2026-04-12T10:00:00Z",
+    },
+    {
+      id: "ben_chile_mro_10",
+      companyId,
+      legalName: "Cordillera AeroMaintenance SpA",
+      tradingName: "Santiago AeroMaintenance Chile",
+      countryCode: "CL",
+      countryName: "Chile",
+      city: "Santiago",
+      airportIcao: "SCEL",
+      category: "MRO_FACILITY",
+      defaultCurrency: "CLP",
+      ibanOrAccount: "CL7800120001928374",
+      swiftBic: "BCHICLRMXXX",
+      bankName: "Banco de Chile Institutional",
+      xrplDestinationAddr: "rDsbeomae4FXwgQTJp9Rs64Qg9vDiTCdBv",
+      xrplDestinationTag: 562001,
+      supportedRails: ["XRPL_BRIDGE", "RLUSD_STABLECOIN", "SWIFT_GPI"],
+      contactName: "Mateo Valdivia",
+      contactEmail: "facturacion@cordilleramro-scel.demo",
+      contactPhone: "+56 2 5550 1120",
+      verificationStatus: "VERIFIED",
+      sanctionsStatus: "CLEARED",
+      lastScreenedAt: "2026-12-10T06:00:00Z",
+      supplierProfile: {
+        faaEasaCertNumber: "DGAC-OMA-412",
+        groundHandlingStations: ["SCEL"],
+        paymentTermsDays: 30,
+        preferredSettlementRail: "XRPL_BRIDGE",
+        lifetimeVolumeUsd: "1290000.00",
+        averageSettlementSec: 15,
+        reliabilityScore: "99.75",
+      },
+      createdAt: "2026-04-18T10:00:00Z",
+    },
+    {
+      id: "ben_peru_cargo_11",
+      companyId,
+      legalName: "Lima AeroCargo & Ramp S.A.",
+      tradingName: "Lima AeroCargo Handling (Peru)",
+      countryCode: "PE",
+      countryName: "Peru",
+      city: "Lima",
+      airportIcao: "SPJC",
+      category: "GROUND_HANDLING",
+      defaultCurrency: "PEN",
+      ibanOrAccount: "PE2100020001928374",
+      swiftBic: "BCPLPEPLXXX",
+      bankName: "Banco de Crédito del Perú",
+      xrplDestinationAddr: "rLHzPsX6oXkzU2qL12kHCH8G8cnZv1rBJh",
+      xrplDestinationTag: 511001,
+      supportedRails: ["XRPL_BRIDGE", "RLUSD_STABLECOIN", "SWIFT_GPI"],
+      contactName: "Lucía Paredes",
+      contactEmail: "cobranzas@limacargo-spjc.demo",
+      contactPhone: "+51 1 555 0177",
+      verificationStatus: "VERIFIED",
+      sanctionsStatus: "CLEARED",
+      lastScreenedAt: "2026-12-10T06:00:00Z",
+      supplierProfile: {
+        groundHandlingStations: ["SPJC", "SPZO"],
+        paymentTermsDays: 21,
+        preferredSettlementRail: "XRPL_BRIDGE",
+        lifetimeVolumeUsd: "745000.00",
+        averageSettlementSec: 16,
+        reliabilityScore: "99.40",
+      },
+      createdAt: "2026-04-22T10:00:00Z",
+    },
+    {
+      id: "ben_argentina_support_12",
+      companyId,
+      legalName: "Ezeiza Flight Support S.A.",
+      tradingName: "Ezeiza Flight Support Buenos Aires",
+      countryCode: "AR",
+      countryName: "Argentina",
+      city: "Buenos Aires",
+      airportIcao: "SAEZ",
+      category: "GROUND_HANDLING",
+      defaultCurrency: "ARS",
+      ibanOrAccount: "AR007000019283746512",
+      swiftBic: "NACNARBAXXX",
+      bankName: "Banco Galicia Corporate",
+      xrplDestinationAddr: "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe",
+      xrplDestinationTag: 541001,
+      supportedRails: ["XRPL_BRIDGE", "RLUSD_STABLECOIN", "SWIFT_GPI"],
+      contactName: "Tomás Ferreyra",
+      contactEmail: "ops@ezeizasupport-saez.demo",
+      contactPhone: "+54 11 5550 2290",
+      verificationStatus: "VERIFIED",
+      sanctionsStatus: "CLEARED",
+      lastScreenedAt: "2026-12-10T06:00:00Z",
+      supplierProfile: {
+        groundHandlingStations: ["SAEZ", "SABE"],
+        paymentTermsDays: 15,
+        preferredSettlementRail: "XRPL_BRIDGE",
+        lifetimeVolumeUsd: "620000.00",
+        averageSettlementSec: 18,
+        reliabilityScore: "99.10",
+      },
+      createdAt: "2026-05-01T10:00:00Z",
+    },
     {
       id: "ben_dubai_fuel_01",
       companyId,
@@ -1363,6 +1566,24 @@ export function createInitialSeedDatabase(): AeroSettleDatabaseState {
     },
   ];
 
+  const paymentRequests: PaymentRequestRecord[] = [
+    {
+      id: "req_bahamas_01",
+      requestReference: "REQ-2026-4410",
+      direction: "INBOUND_TO_US",
+      requesterName: "Nassau Jet Aviation FBO (Bahamas)",
+      payerName: company.legalName,
+      airportIcao: "MYNN",
+      aircraftTailNumber: "N789AS",
+      currency: "BSD",
+      amount: "18500.00",
+      usdEquivalent: "18500.00",
+      memoText: "Nassau MYNN Jet A-1 Uplift & Ramp Handling",
+      status: "PENDING_SENDER_APPROVAL",
+      createdAt: "2026-12-13T11:20:00Z",
+    },
+  ];
+
   return {
     isDemoEnvironment: true,
     activeUserId: "usr_cfo_01",
@@ -1378,11 +1599,15 @@ export function createInitialSeedDatabase(): AeroSettleDatabaseState {
     wallets,
     auditLogs: auditLogs.reverse(),
     notifications,
+    paymentRequests,
   };
 }
 
 export function loadDatabase(): AeroSettleDatabaseState {
   if (globalThis.__aerosettle_db) {
+    if (!globalThis.__aerosettle_db.paymentRequests) {
+      globalThis.__aerosettle_db.paymentRequests = [];
+    }
     return globalThis.__aerosettle_db;
   }
 
@@ -1391,6 +1616,7 @@ export function loadDatabase(): AeroSettleDatabaseState {
     if (fs.existsSync(DB_FILE_PATH)) {
       const raw = fs.readFileSync(DB_FILE_PATH, "utf8");
       const state = JSON.parse(raw) as AeroSettleDatabaseState;
+      if (!state.paymentRequests) state.paymentRequests = [];
       globalThis.__aerosettle_db = state;
       return state;
     }
@@ -1403,6 +1629,7 @@ export function loadDatabase(): AeroSettleDatabaseState {
     if (fs.existsSync(TMP_DB_PATH)) {
       const raw = fs.readFileSync(TMP_DB_PATH, "utf8");
       const state = JSON.parse(raw) as AeroSettleDatabaseState;
+      if (!state.paymentRequests) state.paymentRequests = [];
       globalThis.__aerosettle_db = state;
       return state;
     }

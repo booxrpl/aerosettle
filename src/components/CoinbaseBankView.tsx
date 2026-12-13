@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { TransactionLedgerRecord } from "@/types/aerosettle";
 
-interface MoonPayBankViewProps {
+interface CoinbaseBankViewProps {
   availableBalance: string;
   initialMode?: "DEPOSIT" | "WITHDRAW";
   onCompleted: (tx: TransactionLedgerRecord, message: string) => void;
@@ -28,24 +28,24 @@ const PRESET_BANKS = [
   { name: "Bank of America", last4: "3310" },
 ];
 
-export function MoonPayBankView({
+export function CoinbaseBankView({
   availableBalance,
   initialMode = "DEPOSIT",
   onCompleted,
   onError,
-}: MoonPayBankViewProps) {
+}: CoinbaseBankViewProps) {
   const [mode, setMode] = useState<"DEPOSIT" | "WITHDRAW">(initialMode);
   const [amount, setAmount] = useState("5000");
   const [paymentMethod, setPaymentMethod] = useState<
-    "Apple Pay" | "Debit Card" | "Bank Transfer (ACH)"
-  >("Apple Pay");
+    "Bank Transfer (ACH)" | "Apple Pay" | "Debit Card"
+  >("Bank Transfer (ACH)");
   const [bankName, setBankName] = useState("Chase Business Checking");
   const [accountLast4, setAccountLast4] = useState("4821");
   const [payoutSpeed, setPayoutSpeed] = useState<
     "Instant Bank Payout" | "Standard ACH (1-2 Days)"
   >("Instant Bank Payout");
   const [submitting, setSubmitting] = useState(false);
-  const [moonpayInfo, setMoonpayInfo] = useState<{
+  const [coinbaseInfo, setCoinbaseInfo] = useState<{
     configured: boolean;
     environment: string;
   }>({ configured: false, environment: "sandbox" });
@@ -55,10 +55,10 @@ export function MoonPayBankView({
   }, [initialMode]);
 
   useEffect(() => {
-    fetch("/api/moonpay")
+    fetch("/api/coinbase")
       .then((r) => r.json())
       .then((d) =>
-        setMoonpayInfo({
+        setCoinbaseInfo({
           configured: Boolean(d.configured),
           environment: d.environment || "sandbox",
         })
@@ -86,28 +86,27 @@ export function MoonPayBankView({
 
     setSubmitting(true);
     try {
-      // If live MoonPay API key is configured, open the signed MoonPay widget as well
-      if (moonpayInfo.configured) {
-        const widgetRes = await fetch("/api/moonpay", {
+      if (coinbaseInfo.configured) {
+        const sessionRes = await fetch("/api/coinbase", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            action: "CREATE_WIDGET_URL",
+            action: "CREATE_CDP_SESSION",
             flow: mode === "DEPOSIT" ? "BUY" : "SELL",
             amountUsd: numeric.toFixed(2),
           }),
         });
-        const widgetJson = await widgetRes.json();
-        if (widgetJson.widgetUrl) {
-          window.open(widgetJson.widgetUrl, "_blank", "noopener,noreferrer");
+        const sessionJson = await sessionRes.json();
+        if (sessionJson.sessionUrl) {
+          window.open(sessionJson.sessionUrl, "_blank", "noopener,noreferrer");
         }
       }
 
-      const res = await fetch("/api/moonpay", {
+      const res = await fetch("/api/coinbase", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "RECORD_MOONPAY_TRANSFER",
+          action: "RECORD_COINBASE_TRANSFER",
           flow: mode,
           amountUsd: numeric.toFixed(2),
           paymentMethod,
@@ -118,13 +117,13 @@ export function MoonPayBankView({
       });
       const json = await res.json();
       if (!res.ok) {
-        throw new Error(json.error || "MoonPay transfer failed.");
+        throw new Error(json.error || "Coinbase Business transfer failed.");
       }
 
       onCompleted(
         json.transaction,
         mode === "DEPOSIT"
-          ? `Deposited $${formatMoney(numeric)} via MoonPay!`
+          ? `Deposited $${formatMoney(numeric)} via Coinbase Business!`
           : `Sent $${formatMoney(numeric)} back to ${bankName} (•••• ${accountLast4})!`
       );
     } catch (err) {
@@ -138,27 +137,27 @@ export function MoonPayBankView({
 
   return (
     <div className="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
-      {/* Left Column: MoonPay Overview & Balance */}
+      {/* Left Column: Coinbase Business Overview & Balance */}
       <div className="md:col-span-5 space-y-4">
         <div className="bg-white rounded-[26px] p-6 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-2xl bg-[#7D00FF] text-white flex items-center justify-center shadow-sm">
+              <div className="w-10 h-10 rounded-2xl bg-[#0052FF] text-white flex items-center justify-center shadow-sm">
                 <Landmark className="w-5 h-5" />
               </div>
               <div>
                 <h2 className="text-[16px] font-bold text-slate-900">
-                  MoonPay Bank Ramp
+                  Coinbase Business
                 </h2>
                 <p className="text-[11px] font-medium text-slate-500">
-                  {moonpayInfo.configured
-                    ? `Connected (${moonpayInfo.environment})`
-                    : "Interactive Sandbox Mode"}
+                  {coinbaseInfo.configured
+                    ? `CDP Connected (${coinbaseInfo.environment})`
+                    : "Business Sandbox Mode"}
                 </p>
               </div>
             </div>
-            <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-violet-100 text-violet-700">
-              In & Out
+            <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-100 text-[#0052FF]">
+              $0 Fee
             </span>
           </div>
 
@@ -175,21 +174,21 @@ export function MoonPayBankView({
             <li className="flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
               <span>
-                <strong>Deposit In:</strong> Add funds with Apple Pay, debit
-                card, or bank transfer.
+                <strong>Deposit In:</strong> Fund your account from your bank,
+                Apple Pay, or debit card through Coinbase Business.
               </span>
             </li>
             <li className="flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
               <span>
-                <strong>Cash Out to Bank:</strong> Withdraw money directly back
-                into your checking account.
+                <strong>Cash Out to Bank:</strong> Withdraw money back to your
+                business checking account anytime.
               </span>
             </li>
             <li className="flex items-start gap-2">
-              <ShieldCheck className="w-4 h-4 text-[#007AFF] shrink-0 mt-0.5" />
+              <ShieldCheck className="w-4 h-4 text-[#0052FF] shrink-0 mt-0.5" />
               <span>
-                Every deposit and bank cash-out creates a saved receipt in{" "}
+                Every deposit and bank payout saves an official receipt in{" "}
                 <strong>Receipts</strong>.
               </span>
             </li>
@@ -225,7 +224,7 @@ export function MoonPayBankView({
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <ArrowUpRight className="w-4 h-4 text-[#7D00FF]" />
+            <ArrowUpRight className="w-4 h-4 text-[#0052FF]" />
             Cash Out to Bank
           </button>
         </div>
@@ -235,7 +234,7 @@ export function MoonPayBankView({
           <p className="text-[13px] font-semibold text-slate-500">
             {mode === "DEPOSIT"
               ? "How much would you like to deposit?"
-              : "How much would you like to send to your bank?"}
+              : "How much would you like to send back to your bank?"}
           </p>
 
           <div className="flex items-center justify-center gap-1">
@@ -269,18 +268,17 @@ export function MoonPayBankView({
           </div>
         </div>
 
-        {/* Mode-Specific Controls */}
         {mode === "DEPOSIT" ? (
           <div className="space-y-3">
             <span className="text-[13px] font-bold text-slate-900 block">
-              Pay With
+              Fund With (via Coinbase Business)
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {(
                 [
+                  { id: "Bank Transfer (ACH)", icon: Building2 },
                   { id: "Apple Pay", icon: Smartphone },
                   { id: "Debit Card", icon: CreditCard },
-                  { id: "Bank Transfer (ACH)", icon: Building2 },
                 ] as const
               ).map((m) => {
                 const Icon = m.icon;
@@ -292,7 +290,7 @@ export function MoonPayBankView({
                     onClick={() => setPaymentMethod(m.id)}
                     className={`py-3 px-3 rounded-2xl text-[12px] font-semibold flex items-center justify-center gap-1.5 border transition ${
                       active
-                        ? "bg-violet-50 border-violet-300 text-violet-800"
+                        ? "bg-blue-50 border-blue-300 text-[#0052FF]"
                         : "bg-[#F2F2F7] border-transparent text-slate-700 hover:bg-slate-200/70"
                     }`}
                   >
@@ -310,11 +308,10 @@ export function MoonPayBankView({
                 Destination Bank Account
               </span>
               <span className="text-[11px] font-medium text-slate-400">
-                MoonPay Off-Ramp
+                Coinbase Business Payout
               </span>
             </div>
 
-            {/* Quick Saved Bank Pills */}
             <div className="flex flex-wrap gap-2">
               {PRESET_BANKS.map((bank) => {
                 const selected =
@@ -372,7 +369,7 @@ export function MoonPayBankView({
                   onClick={() => setPayoutSpeed(spd)}
                   className={`py-2.5 px-3 rounded-xl text-[12px] font-semibold border transition flex items-center justify-center gap-1.5 ${
                     payoutSpeed === spd
-                      ? "bg-violet-50 border-violet-300 text-violet-800"
+                      ? "bg-blue-50 border-blue-300 text-[#0052FF]"
                       : "bg-[#F2F2F7] border-transparent text-slate-600"
                   }`}
                 >
@@ -391,17 +388,17 @@ export function MoonPayBankView({
           disabled={submitting}
           className={`w-full py-4 rounded-[22px] text-white font-bold text-[16px] shadow-md flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50 transition ${
             mode === "DEPOSIT"
-              ? "bg-gradient-to-r from-[#7D00FF] to-[#007AFF] hover:opacity-95"
-              : "bg-gradient-to-r from-slate-900 to-[#7D00FF] hover:opacity-95"
+              ? "bg-[#0052FF] hover:bg-[#0045d8]"
+              : "bg-gradient-to-r from-slate-900 to-[#0052FF] hover:opacity-95"
           }`}
         >
           <Landmark className="w-4 h-4" />
           {submitting
-            ? "Processing with MoonPay..."
+            ? "Connecting Coinbase Business..."
             : mode === "DEPOSIT"
-              ? `Deposit $${formatMoney(amount || 0)} via MoonPay`
+              ? `Deposit $${formatMoney(amount || 0)} via Coinbase`
               : `Cash Out $${formatMoney(amount || 0)} to Bank`}
-          {moonpayInfo.configured && <ExternalLink className="w-4 h-4 ml-1" />}
+          {coinbaseInfo.configured && <ExternalLink className="w-4 h-4 ml-1" />}
         </button>
       </form>
     </div>

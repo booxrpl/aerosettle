@@ -23,16 +23,18 @@ import {
   X,
 } from "lucide-react";
 import { formatDecimalCurrency } from "@/lib/decimal";
+import { PROFITABLE_SPREAD_BPS } from "@/services/payment-rails";
 import {
   BeneficiaryRecord,
   CompanyRecord,
   PaymentRecord,
+  PaymentRequestRecord,
   SettlementRail,
   TransactionLedgerRecord,
   UserRecord,
 } from "@/types/aerosettle";
 import { ReceiptSheetModal } from "@/components/ReceiptSheetModal";
-import { MoonPayBankView } from "@/components/MoonPayBankView";
+import { CoinbaseBankView } from "@/components/CoinbaseBankView";
 
 type AppTab = "home" | "send" | "receive" | "bank" | "receipts";
 
@@ -42,6 +44,7 @@ interface PlatformState {
   activeUser: UserRecord;
   beneficiaries: BeneficiaryRecord[];
   payments: PaymentRecord[];
+  paymentRequests?: PaymentRequestRecord[];
   transactions: TransactionLedgerRecord[];
   treasuryAccounts?: Array<{
     id: string;
@@ -54,6 +57,7 @@ interface PlatformState {
     totalVolumeUsd: string;
     totalPaymentsSentUsd: string;
     totalPaymentsReceivedUsd: string;
+    totalSpreadRevenueUsd?: string;
     completedPaymentsCount: number;
     pendingPaymentsCount: number;
     averageSettlementSec: number;
@@ -119,15 +123,16 @@ export default function AeroSettleApp() {
   // Add Contact quick panel
   const [showAddContact, setShowAddContact] = useState(false);
   const [newContactName, setNewContactName] = useState("");
-  const [newContactAirport, setNewContactAirport] = useState("");
-  const [newContactCurrency, setNewContactCurrency] = useState("USD");
+  const [newContactCountry, setNewContactCountry] = useState("Bahamas");
+  const [newContactAirport, setNewContactAirport] = useState("MYNN");
+  const [newContactCurrency, setNewContactCurrency] = useState("BSD");
 
-  // Receive state
-  const [receiveSender, setReceiveSender] = useState("");
-  const [receiveAmount, setReceiveAmount] = useState("15000");
-  const [receiveCurrency, setReceiveCurrency] = useState("USD");
-  const [receiveAirport, setReceiveAirport] = useState("KJFK");
-  const [receiveNote, setReceiveNote] = useState("");
+  // Receive / Payment Request state (Requires Sender Approval)
+  const [requestPayer, setRequestPayer] = useState("");
+  const [requestAmount, setRequestAmount] = useState("15000");
+  const [requestCurrency, setRequestCurrency] = useState("USD");
+  const [requestAirport, setRequestAirport] = useState("MYNN");
+  const [requestNote, setRequestNote] = useState("");
   const [copiedTag, setCopiedTag] = useState(false);
 
   // Receipts filter state
@@ -139,7 +144,7 @@ export default function AeroSettleApp() {
 
   const showToast = (type: "success" | "error", text: string) => {
     setToast({ type, text });
-    setTimeout(() => setToast(null), 3200);
+    setTimeout(() => setToast(null), 3400);
   };
 
   const loadState = async () => {
@@ -172,20 +177,49 @@ export default function AeroSettleApp() {
     [data, selectedRecipientId]
   );
 
-  const estimatedConverted = useMemo(() => {
+  // Calculate live $0-fee quote & profitable international FX spread
+  const sendQuotePreview = useMemo(() => {
     if (!selectedRecipient || !data?.fxRates) return null;
     const amt = Number(sendAmount || 0);
     if (!amt || amt <= 0) return null;
-    const rate = Number(data.fxRates[selectedRecipient.defaultCurrency] || "1");
-    return (amt * rate).toLocaleString("en-US", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
+
+    const destCur = selectedRecipient.defaultCurrency;
+    const isIntl = selectedRecipient.countryCode !== "US";
+    const midRate = Number(data.fxRates[destCur] || "1");
+    const spreadBps =
+      destCur === "USD" && !isIntl
+        ? 0
+        : PROFITABLE_SPREAD_BPS[destCur] ?? 125;
+
+    const appliedRate =
+      spreadBps === 0 ? midRate : midRate * (1 - spreadBps / 10000);
+    const receivedLocal = amt * appliedRate;
+    const spreadRevenueUsd = (amt * spreadBps) / 10000;
+
+    return {
+      destCur,
+      spreadBps,
+      appliedRate,
+      receivedLocalFormatted: receivedLocal.toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }),
+      spreadRevenueUsd: spreadRevenueUsd.toFixed(2),
+      isIntl,
+    };
   }, [selectedRecipient, sendAmount, data]);
 
   const pendingPayments = useMemo(
     () =>
       (data?.payments || []).filter((p) => p.status === "AWAITING_APPROVAL"),
+    [data]
+  );
+
+  const pendingRequests = useMemo(
+    () =>
+      (data?.paymentRequests || []).filter(
+        (r) => r.status === "PENDING_SENDER_APPROVAL"
+      ),
     [data]
   );
 
@@ -196,6 +230,7 @@ export default function AeroSettleApp() {
     return list.filter(
       (b) =>
         b.tradingName.toLowerCase().includes(q) ||
+        b.countryName.toLowerCase().includes(q) ||
         b.airportIcao.toLowerCase().includes(q) ||
         b.city.toLowerCase().includes(q) ||
         b.defaultCurrency.toLowerCase().includes(q)
@@ -277,7 +312,7 @@ export default function AeroSettleApp() {
       );
       setSentSuccessTx(matchedTx || freshJson.transactions[0] || null);
       setSendNote("");
-      showToast("success", "Payment sent & receipt saved!");
+      showToast("success", "Sent with $0 fee & receipt saved!");
     } catch (err) {
       showToast(
         "error",
@@ -288,11 +323,12 @@ export default function AeroSettleApp() {
     }
   };
 
-  const handleReceivePayment = async (e: React.FormEvent) => {
+  // Receiver sends a request -> MUST be approved by Sender first!
+  const handleSendPaymentRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    const numericAmount = Number(receiveAmount);
-    if (!receiveSender.trim()) {
-      showToast("error", "Enter who sent the payment.");
+    const numericAmount = Number(requestAmount);
+    if (!requestPayer.trim()) {
+      showToast("error", "Enter the sender who needs to approve.");
       return;
     }
     if (!numericAmount || numericAmount <= 0) {
@@ -306,30 +342,70 @@ export default function AeroSettleApp() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "RECEIVE_PAYMENT",
-          senderName: receiveSender.trim(),
+          action: "CREATE_PAYMENT_REQUEST",
+          direction: "OUTBOUND_FROM_US",
+          payerName: requestPayer.trim(),
+          requesterName: data?.company.legalName || "Atlas Global Airways",
           amount: numericAmount.toFixed(2),
-          currency: receiveCurrency,
-          airportIcao: receiveAirport.trim() || "KJFK",
+          currency: requestCurrency,
+          airportIcao: requestAirport.trim() || "MYNN",
           memoText:
-            receiveNote.trim() ||
-            `Incoming aviation payment from ${receiveSender.trim()}`,
-          settlementRail: "XRPL_BRIDGE",
+            requestNote.trim() ||
+            `Payment request to ${requestPayer.trim()}`,
         }),
       });
       const json = await res.json();
       if (!res.ok) {
-        throw new Error(json.error || "Could not record incoming payment");
+        throw new Error(json.error || "Could not create request");
       }
       await loadState();
-      setReceiveSender("");
-      setReceiveNote("");
-      setSelectedReceipt(json.transaction);
-      showToast("success", "Payment received & receipt saved!");
+      setRequestPayer("");
+      setRequestNote("");
+      showToast(
+        "success",
+        "Request sent! Waiting for sender approval before funds move."
+      );
     } catch (err) {
       showToast(
         "error",
-        err instanceof Error ? err.message : "Failed to save receipt."
+        err instanceof Error ? err.message : "Failed to send request."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Sender explicitly approves or declines a request
+  const handleSenderRequestDecision = async (
+    requestId: string,
+    decision: "APPROVED" | "DECLINED"
+  ) => {
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/platform", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "APPROVE_OR_DECLINE_REQUEST",
+          requestId,
+          decision,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || "Failed to process request");
+      }
+      await loadState();
+      if (decision === "APPROVED" && json.transaction) {
+        setSelectedReceipt(json.transaction);
+        showToast("success", "Sender approved! Payment settled & receipt saved.");
+      } else {
+        showToast("success", "Request declined by sender. No funds moved.");
+      }
+    } catch (err) {
+      showToast(
+        "error",
+        err instanceof Error ? err.message : "Action failed."
       );
     } finally {
       setSubmitting(false);
@@ -346,7 +422,7 @@ export default function AeroSettleApp() {
           action: "APPROVE_OR_REJECT_PAYMENT",
           paymentId,
           decision: "APPROVED",
-          comment: "Approved via AeroSettle.",
+          comment: "Approved by sender via AeroSettle.",
         }),
       });
       const json = await res.json();
@@ -371,6 +447,17 @@ export default function AeroSettleApp() {
     }
     setSubmitting(true);
     try {
+      const countryCodeMap: Record<string, string> = {
+        Bahamas: "BS",
+        "United States": "US",
+        Brazil: "BR",
+        Colombia: "CO",
+        Chile: "CL",
+        Peru: "PE",
+        Argentina: "AR",
+        Mexico: "MX",
+        Canada: "CA",
+      };
       const res = await fetch("/api/platform", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -378,7 +465,10 @@ export default function AeroSettleApp() {
           action: "CREATE_BENEFICIARY",
           legalName: newContactName.trim(),
           tradingName: newContactName.trim(),
-          airportIcao: (newContactAirport.trim() || "KJFK").toUpperCase(),
+          countryName: newContactCountry,
+          countryCode: countryCodeMap[newContactCountry] || "BS",
+          city: newContactCountry,
+          airportIcao: (newContactAirport.trim() || "MYNN").toUpperCase(),
           defaultCurrency: newContactCurrency,
           supportedRails: ["XRPL_BRIDGE", "SWIFT_GPI"],
         }),
@@ -388,7 +478,6 @@ export default function AeroSettleApp() {
       await loadState();
       setSelectedRecipientId(json.beneficiary.id);
       setNewContactName("");
-      setNewContactAirport("");
       setShowAddContact(false);
       showToast("success", "Aviation contact added!");
     } catch (err) {
@@ -427,6 +516,8 @@ export default function AeroSettleApp() {
         "Airport",
         "USD Amount",
         "Local Amount",
+        "Transfer Fee",
+        "Spread (bps)",
         "Rail",
         "Status",
         "Date",
@@ -441,6 +532,8 @@ export default function AeroSettleApp() {
           tx.airportIcao,
           tx.usdEquivalent,
           `"${tx.destinationCurrency} ${tx.destinationAmount}"`,
+          tx.feeAmountUsd,
+          tx.spreadBps ?? 0,
           tx.settlementRail,
           tx.status,
           tx.settledAt || tx.createdAt,
@@ -485,12 +578,12 @@ export default function AeroSettleApp() {
   if (loading || !data) {
     return (
       <div className="min-h-screen bg-[#F2F2F7] flex flex-col items-center justify-center p-8">
-        <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-violet-600 to-[#007AFF] flex items-center justify-center shadow-lg mb-4 animate-pulse">
+        <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-violet-600 to-[#0052FF] flex items-center justify-center shadow-lg mb-4 animate-pulse">
           <Plane className="w-7 h-7 text-white" />
         </div>
         <p className="text-[18px] font-bold text-slate-900">AeroSettle</p>
         <p className="text-[13px] text-slate-500 mt-1">
-          Loading aviation payments & receipts...
+          Loading Americas & Caribbean aviation transfers...
         </p>
       </div>
     );
@@ -503,25 +596,37 @@ export default function AeroSettleApp() {
     id: AppTab;
     label: string;
     icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+    badge?: number;
   }> = [
     { id: "home", label: "Home", icon: Home },
     { id: "send", label: "Send", icon: Send },
-    { id: "receive", label: "Receive", icon: ArrowDownLeft },
+    {
+      id: "receive",
+      label: "Receive",
+      icon: ArrowDownLeft,
+      badge: pendingRequests.length > 0 ? pendingRequests.length : undefined,
+    },
     { id: "bank", label: "Bank", icon: Landmark },
-    { id: "receipts", label: "Receipts", icon: Receipt },
+    {
+      id: "receipts",
+      label: "Receipts",
+      icon: Receipt,
+      badge: data.transactions.length,
+    },
   ];
+
+  const totalPendingCount = pendingRequests.length + pendingPayments.length;
 
   return (
     <div className="min-h-screen bg-[#F2F2F7] text-slate-900 flex flex-col">
       {/* Frosted iOS-Style Website Header */}
       <header className="sticky top-0 z-30 bg-white/80 backdrop-blur-xl border-b border-black/[0.06]">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          {/* Brand */}
           <button
             onClick={() => setActiveTab("home")}
             className="flex items-center gap-3 text-left"
           >
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-violet-600 via-indigo-600 to-[#007AFF] flex items-center justify-center shadow-sm">
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-violet-600 via-indigo-600 to-[#0052FF] flex items-center justify-center shadow-sm">
               <Plane className="w-5 h-5 text-white" />
             </div>
             <div>
@@ -530,12 +635,11 @@ export default function AeroSettleApp() {
                   AeroSettle
                 </span>
                 <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-emerald-100 text-emerald-700">
-                  Demo
+                  $0 Fee
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 font-medium hidden sm:block">
-                {data.company.tradingName.replace(" (DEMO DATA)", "")} •{" "}
-                {data.company.primaryHubAirport}
+                Western Hemisphere • Bahamas, America & South America
               </p>
             </div>
           </button>
@@ -565,9 +669,15 @@ export default function AeroSettleApp() {
                     className={`w-3.5 h-3.5 ${active ? "text-violet-600" : ""}`}
                   />
                   <span>{item.label}</span>
-                  {item.id === "receipts" && (
-                    <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-[#007AFF]/10 text-[#007AFF] text-[11px] font-bold">
-                      {data.transactions.length}
+                  {item.badge !== undefined && (
+                    <span
+                      className={`ml-0.5 px-1.5 py-0.2 rounded-full text-[11px] font-bold ${
+                        item.id === "receive"
+                          ? "bg-amber-100 text-amber-700"
+                          : "bg-[#007AFF]/10 text-[#007AFF]"
+                      }`}
+                    >
+                      {item.badge}
                     </span>
                   )}
                 </button>
@@ -575,7 +685,6 @@ export default function AeroSettleApp() {
             })}
           </nav>
 
-          {/* Right Actions */}
           <div className="flex items-center gap-2">
             <button
               onClick={handleResetDemo}
@@ -617,18 +726,18 @@ export default function AeroSettleApp() {
         {/* ================= HOME TAB ================= */}
         {activeTab === "home" && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left Column: Balance Card, Zelle Action Circles & Quick Contacts */}
+            {/* Left Column: Balance Card, Action Buttons & Western Hemisphere Quick Send */}
             <div className="lg:col-span-5 space-y-5">
               {/* Apple Wallet Style Balance Card */}
-              <div className="rounded-[28px] p-6 text-white bg-gradient-to-br from-[#0f172a] via-[#2e1065] to-[#5b21b6] shadow-[0_14px_34px_-10px_rgba(76,29,149,0.45)] relative overflow-hidden">
+              <div className="rounded-[28px] p-6 text-white bg-gradient-to-br from-[#0f172a] via-[#1e1b4b] to-[#4c1d95] shadow-[0_14px_34px_-10px_rgba(76,29,149,0.45)] relative overflow-hidden">
                 <div className="absolute -right-10 -top-10 w-44 h-44 rounded-full bg-white/10 blur-2xl pointer-events-none" />
                 <div className="flex items-center justify-between">
                   <span className="text-[12px] font-medium text-white/80 flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                    Aviation Operating Balance
+                    Operating Balance
                   </span>
-                  <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-white/15 text-white">
-                    Instant XRPL
+                  <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 border border-emerald-400/30">
+                    $0 Transfer Fee
                   </span>
                 </div>
 
@@ -640,22 +749,28 @@ export default function AeroSettleApp() {
                   )}
                 </p>
 
-                <div className="grid grid-cols-2 gap-3 mt-5 pt-4 border-t border-white/15 text-[13px]">
+                <div className="grid grid-cols-3 gap-2 mt-5 pt-4 border-t border-white/15 text-[12px]">
                   <div>
-                    <p className="text-white/65 text-[12px]">Total Received</p>
+                    <p className="text-white/65">Received</p>
                     <p className="font-semibold text-emerald-300 tabular-nums mt-0.5">
                       +${formatUsd(data.kpis.totalPaymentsReceivedUsd)}
                     </p>
                   </div>
                   <div>
-                    <p className="text-white/65 text-[12px]">Total Sent</p>
+                    <p className="text-white/65">Sent</p>
                     <p className="font-semibold text-white tabular-nums mt-0.5">
                       ${formatUsd(data.kpis.totalPaymentsSentUsd)}
                     </p>
                   </div>
+                  <div>
+                    <p className="text-white/65">Spread Profit</p>
+                    <p className="font-semibold text-amber-300 tabular-nums mt-0.5">
+                      +${formatUsd(data.kpis.totalSpreadRevenueUsd || "0")}
+                    </p>
+                  </div>
                 </div>
 
-                {/* MoonPay In & Out Pill Buttons */}
+                {/* Coinbase Business In & Out Pill Buttons */}
                 <div className="grid grid-cols-2 gap-2.5 mt-4">
                   <button
                     onClick={() => {
@@ -665,7 +780,7 @@ export default function AeroSettleApp() {
                     className="py-2.5 px-3 rounded-2xl bg-white/15 hover:bg-white/25 text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 backdrop-blur-sm transition"
                   >
                     <Plus className="w-4 h-4" />
-                    Deposit Money
+                    Deposit In
                   </button>
                   <button
                     onClick={() => {
@@ -674,8 +789,8 @@ export default function AeroSettleApp() {
                     }}
                     className="py-2.5 px-3 rounded-2xl bg-white text-slate-900 hover:bg-white/90 text-[13px] font-semibold flex items-center justify-center gap-1.5 shadow-sm transition"
                   >
-                    <Landmark className="w-3.5 h-3.5 text-[#7D00FF]" />
-                    Cash Out to Bank
+                    <Landmark className="w-3.5 h-3.5 text-[#0052FF]" />
+                    Cash Out
                   </button>
                 </div>
               </div>
@@ -699,14 +814,17 @@ export default function AeroSettleApp() {
 
                 <button
                   onClick={() => setActiveTab("receive")}
-                  className="bg-white rounded-[22px] py-3.5 px-2 flex flex-col items-center gap-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] transition"
+                  className="bg-white rounded-[22px] py-3.5 px-2 flex flex-col items-center gap-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] transition relative"
                 >
                   <div className="w-11 h-11 rounded-full bg-[#007AFF] text-white flex items-center justify-center shadow-sm">
                     <ArrowDownLeft className="w-5 h-5" />
                   </div>
                   <span className="text-[12px] font-semibold text-slate-900">
-                    Receive
+                    Request
                   </span>
+                  {pendingRequests.length > 0 && (
+                    <span className="absolute top-2 right-2 w-2.5 h-2.5 rounded-full bg-amber-500" />
+                  )}
                 </button>
 
                 <button
@@ -716,11 +834,11 @@ export default function AeroSettleApp() {
                   }}
                   className="bg-white rounded-[22px] py-3.5 px-2 flex flex-col items-center gap-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] transition"
                 >
-                  <div className="w-11 h-11 rounded-full bg-[#7D00FF] text-white flex items-center justify-center shadow-sm">
+                  <div className="w-11 h-11 rounded-full bg-[#0052FF] text-white flex items-center justify-center shadow-sm">
                     <Landmark className="w-5 h-5" />
                   </div>
                   <span className="text-[12px] font-semibold text-slate-900">
-                    MoonPay
+                    Coinbase
                   </span>
                 </button>
 
@@ -737,32 +855,38 @@ export default function AeroSettleApp() {
                 </button>
               </div>
 
-              {/* Quick Send Contacts */}
+              {/* Western Hemisphere Quick Send Contacts */}
               <div className="bg-white rounded-[24px] p-4 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04]">
                 <div className="flex items-center justify-between mb-3 px-1">
-                  <h2 className="text-[15px] font-bold text-slate-900">
-                    Quick Send
-                  </h2>
+                  <div>
+                    <h2 className="text-[15px] font-bold text-slate-900">
+                      Western Hemisphere Quick Send
+                    </h2>
+                    <p className="text-[11px] text-slate-500">
+                      Bahamas • America • South America ($0 transfer fee)
+                    </p>
+                  </div>
                   <button
                     onClick={() => {
                       setShowAddContact(true);
                       setActiveTab("send");
                     }}
-                    className="text-[13px] font-semibold text-[#007AFF] hover:underline flex items-center gap-0.5"
+                    className="text-[13px] font-semibold text-[#007AFF] hover:underline flex items-center gap-0.5 shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    Add Partner
+                    Add
                   </button>
                 </div>
 
-                <div className="flex lg:grid lg:grid-cols-3 gap-3 overflow-x-auto lg:overflow-visible no-scrollbar pb-1">
+                <div className="flex lg:grid lg:grid-cols-3 gap-2.5 overflow-x-auto lg:overflow-visible no-scrollbar pb-1">
                   {data.beneficiaries
                     .filter((b) => b.sanctionsStatus === "CLEARED")
+                    .slice(0, 6)
                     .map((ben, idx) => (
                       <button
                         key={ben.id}
                         onClick={() => handleQuickSendTo(ben.id)}
-                        className="shrink-0 w-[76px] lg:w-full py-2 px-1 rounded-2xl hover:bg-[#F2F2F7] flex flex-col items-center gap-1.5 active:scale-95 transition"
+                        className="shrink-0 w-[84px] lg:w-full py-2 px-1 rounded-2xl hover:bg-[#F2F2F7] flex flex-col items-center gap-1.5 active:scale-95 transition"
                       >
                         <div
                           className={`w-12 h-12 rounded-full flex items-center justify-center font-bold text-[14px] shadow-sm border border-black/5 ${
@@ -772,10 +896,12 @@ export default function AeroSettleApp() {
                           {getInitials(ben.tradingName)}
                         </div>
                         <span className="text-[12px] font-semibold text-slate-800 truncate w-full text-center">
-                          {ben.tradingName.split(" ")[0]}
+                          {ben.countryName === "United States"
+                            ? "Miami USA"
+                            : ben.countryName}
                         </span>
                         <span className="text-[10px] font-medium text-slate-400 -mt-1">
-                          {ben.airportIcao}
+                          {ben.airportIcao} • {ben.defaultCurrency}
                         </span>
                       </button>
                     ))}
@@ -783,19 +909,61 @@ export default function AeroSettleApp() {
               </div>
             </div>
 
-            {/* Right Column: Pending Approval + Recent Receipts */}
+            {/* Right Column: Sender Approvals Required + Recent Receipts */}
             <div className="lg:col-span-7 space-y-5">
-              {pendingPayments.length > 0 && (
+              {/* Sender Approval Queue (Requests & Queued Payments) */}
+              {totalPendingCount > 0 && (
                 <div className="bg-white rounded-[24px] p-5 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-amber-200 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-amber-700">
                       <Clock className="w-4 h-4" />
-                      Waiting for Your Approval
+                      Sender Approval Required ({totalPendingCount})
                     </span>
-                    <span className="text-[12px] font-semibold text-slate-400">
-                      {pendingPayments.length} pending
+                    <span className="text-[11px] font-medium text-slate-500">
+                      No funds move until sender approves
                     </span>
                   </div>
+
+                  {pendingRequests.map((req) => (
+                    <div
+                      key={req.id}
+                      className="p-3.5 rounded-2xl bg-amber-50/60 border border-amber-200/60 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[14px] font-bold text-slate-900 truncate">
+                          {req.requesterName} → {req.payerName}
+                        </p>
+                        <p className="text-[12px] text-slate-600">
+                          Requests{" "}
+                          <strong>
+                            {req.currency} {formatUsd(req.amount)}
+                          </strong>{" "}
+                          • {req.airportIcao} • {req.memoText}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          onClick={() =>
+                            handleSenderRequestDecision(req.id, "DECLINED")
+                          }
+                          disabled={submitting}
+                          className="px-3 py-2 rounded-full bg-white text-slate-700 border border-slate-200 text-[12px] font-semibold hover:bg-slate-50 transition"
+                        >
+                          Decline
+                        </button>
+                        <button
+                          onClick={() =>
+                            handleSenderRequestDecision(req.id, "APPROVED")
+                          }
+                          disabled={submitting}
+                          className="px-3.5 py-2 rounded-full bg-violet-600 hover:bg-violet-700 text-white text-[12px] font-semibold shadow-sm active:scale-95 transition"
+                        >
+                          Sender Approve
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+
                   {pendingPayments.map((p) => (
                     <div
                       key={p.id}
@@ -806,8 +974,7 @@ export default function AeroSettleApp() {
                           {p.beneficiaryName}
                         </p>
                         <p className="text-[13px] text-slate-500">
-                          ${formatUsd(p.usdEquivalent)} • {p.airportIcao} •{" "}
-                          {p.memoText || "Aviation settlement"}
+                          ${formatUsd(p.usdEquivalent)} • {p.airportIcao}
                         </p>
                       </div>
                       <button
@@ -897,7 +1064,7 @@ export default function AeroSettleApp() {
           </div>
         )}
 
-        {/* ================= SEND TAB (ZELLE FLOW) ================= */}
+        {/* ================= SEND TAB (ZELLE FLOW + ZERO FEE SPREAD) ================= */}
         {activeTab === "send" && (
           <div className="max-w-4xl mx-auto">
             {sentSuccessTx ? (
@@ -915,7 +1082,10 @@ export default function AeroSettleApp() {
                       {sentSuccessTx.recipientName}
                     </span>
                   </p>
-                  <p className="text-[12px] font-mono text-slate-400 mt-2">
+                  <p className="text-[12px] font-semibold text-emerald-600 mt-1">
+                    $0.00 Transfer Fee • Instant XRPL Auto-Bridge
+                  </p>
+                  <p className="text-[12px] font-mono text-slate-400 mt-1">
                     Receipt #{sentSuccessTx.transactionReference}
                   </p>
                 </div>
@@ -965,27 +1135,46 @@ export default function AeroSettleApp() {
                         onChange={(e) => setNewContactName(e.target.value)}
                         className="w-full px-3.5 py-2.5 rounded-xl bg-white text-[14px] outline-none border border-black/5"
                       />
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-3 gap-2">
+                        <select
+                          value={newContactCountry}
+                          onChange={(e) => setNewContactCountry(e.target.value)}
+                          className="px-2.5 py-2.5 rounded-xl bg-white text-[13px] outline-none border border-black/5"
+                        >
+                          <option value="Bahamas">Bahamas</option>
+                          <option value="United States">United States</option>
+                          <option value="Brazil">Brazil</option>
+                          <option value="Colombia">Colombia</option>
+                          <option value="Chile">Chile</option>
+                          <option value="Peru">Peru</option>
+                          <option value="Argentina">Argentina</option>
+                          <option value="Mexico">Mexico</option>
+                          <option value="Canada">Canada</option>
+                        </select>
                         <input
                           type="text"
-                          placeholder="Airport (e.g. KLAX)"
+                          placeholder="Airport (MYNN)"
                           value={newContactAirport}
                           onChange={(e) => setNewContactAirport(e.target.value)}
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-white text-[14px] uppercase outline-none border border-black/5"
+                          className="px-3 py-2.5 rounded-xl bg-white text-[13px] uppercase outline-none border border-black/5"
                         />
                         <select
                           value={newContactCurrency}
                           onChange={(e) =>
                             setNewContactCurrency(e.target.value)
                           }
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-white text-[14px] outline-none border border-black/5"
+                          className="px-2.5 py-2.5 rounded-xl bg-white text-[13px] outline-none border border-black/5"
                         >
-                          <option value="USD">USD ($)</option>
-                          <option value="EUR">EUR (€)</option>
-                          <option value="GBP">GBP (£)</option>
-                          <option value="AED">AED</option>
-                          <option value="SGD">SGD</option>
+                          <option value="BSD">BSD</option>
+                          <option value="USD">USD</option>
                           <option value="BRL">BRL</option>
+                          <option value="COP">COP</option>
+                          <option value="CLP">CLP</option>
+                          <option value="PEN">PEN</option>
+                          <option value="ARS">ARS</option>
+                          <option value="MXN">MXN</option>
+                          <option value="CAD">CAD</option>
+                          <option value="EUR">EUR</option>
                         </select>
                       </div>
                       <button
@@ -1003,7 +1192,7 @@ export default function AeroSettleApp() {
                         <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                         <input
                           type="text"
-                          placeholder="Search airline, fuel, airport..."
+                          placeholder="Search Bahamas, USA, South America, airport..."
                           value={sendSearch}
                           onChange={(e) => setSendSearch(e.target.value)}
                           className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#F2F2F7] text-[14px] outline-none placeholder:text-slate-400"
@@ -1039,7 +1228,7 @@ export default function AeroSettleApp() {
                                     {b.tradingName}
                                   </p>
                                   <p className="text-[12px] text-slate-500">
-                                    {b.airportIcao} • {b.city} •{" "}
+                                    {b.countryName} • {b.airportIcao} •{" "}
                                     {b.defaultCurrency}
                                   </p>
                                 </div>
@@ -1061,12 +1250,17 @@ export default function AeroSettleApp() {
                   )}
                 </div>
 
-                {/* Step 2 & 3: Amount, Note, Speed, Send */}
+                {/* Step 2 & 3: Amount, Zero-Fee + Profitable Spread Quote, Send */}
                 <div className="md:col-span-6 space-y-4">
                   <div className="bg-white rounded-[26px] p-6 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] text-center space-y-4">
-                    <span className="text-[15px] font-bold text-slate-900 block text-left">
-                      2. How much? (USD)
-                    </span>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[15px] font-bold text-slate-900">
+                        2. How much? (USD)
+                      </span>
+                      <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
+                        $0.00 Fee
+                      </span>
+                    </div>
 
                     <div className="flex items-center justify-center gap-1 py-1">
                       <span className="text-[34px] font-bold text-slate-400">
@@ -1078,16 +1272,38 @@ export default function AeroSettleApp() {
                         min="1"
                         value={sendAmount}
                         onChange={(e) => setSendAmount(e.target.value)}
-                        className="w-52 text-center text-[44px] font-bold tracking-tight text-slate-900 outline-none tabular-nums bg-transparent"
+                        className="w-52 text-center text-[42px] font-bold tracking-tight text-slate-900 outline-none tabular-nums bg-transparent"
                         placeholder="0.00"
                       />
                     </div>
 
-                    {selectedRecipient && estimatedConverted && (
-                      <p className="text-[13px] font-medium text-violet-700 bg-violet-50 py-1.5 px-3.5 rounded-full inline-block">
-                        They receive {selectedRecipient.defaultCurrency}{" "}
-                        {estimatedConverted}
-                      </p>
+                    {sendQuotePreview && (
+                      <div className="p-3 rounded-2xl bg-[#F2F2F7] text-left space-y-1 text-[12px]">
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-500">They receive</span>
+                          <span className="font-bold text-violet-700">
+                            {sendQuotePreview.destCur}{" "}
+                            {sendQuotePreview.receivedLocalFormatted}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-500">Transfer fee</span>
+                          <span className="font-semibold text-emerald-600">
+                            $0.00 (Free)
+                          </span>
+                        </div>
+                        {sendQuotePreview.spreadBps > 0 && (
+                          <div className="flex items-center justify-between">
+                            <span className="text-slate-500">
+                              FX rate ({(sendQuotePreview.spreadBps / 100).toFixed(2)}% spread)
+                            </span>
+                            <span className="font-medium text-slate-700">
+                              1 USD = {sendQuotePreview.appliedRate.toFixed(4)}{" "}
+                              {sendQuotePreview.destCur}
+                            </span>
+                          </div>
+                        )}
+                      </div>
                     )}
 
                     <div className="flex flex-wrap justify-center gap-2 pt-1">
@@ -1115,7 +1331,7 @@ export default function AeroSettleApp() {
 
                     <input
                       type="text"
-                      placeholder="What's this for? (e.g. Jet Fuel at Dubai)"
+                      placeholder="What's this for? (e.g. Fuel in Nassau MYNN)"
                       value={sendNote}
                       onChange={(e) => setSendNote(e.target.value)}
                       className="w-full px-3.5 py-3 rounded-xl bg-[#F2F2F7] text-[14px] outline-none placeholder:text-slate-400"
@@ -1132,7 +1348,7 @@ export default function AeroSettleApp() {
                         }`}
                       >
                         <Sparkles className="w-3.5 h-3.5" />
-                        Instant (~15s)
+                        XRPL Instant (~12s)
                       </button>
                       <button
                         type="button"
@@ -1166,7 +1382,7 @@ export default function AeroSettleApp() {
                     <Send className="w-4 h-4" />
                     {submitting
                       ? "Sending..."
-                      : `Send $${formatUsd(sendAmount || 0)}`}
+                      : `Send $${formatUsd(sendAmount || 0)} ($0 Fee)`}
                   </button>
                 </div>
               </form>
@@ -1174,88 +1390,165 @@ export default function AeroSettleApp() {
           </div>
         )}
 
-        {/* ================= RECEIVE TAB ================= */}
+        {/* ================= RECEIVE / REQUEST TAB (SENDER MUST APPROVE FIRST) ================= */}
         {activeTab === "receive" && (
           <div className="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
-            {/* Pay Tag Card */}
-            <div className="md:col-span-5 bg-white rounded-[26px] p-6 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-[12px] font-bold uppercase tracking-wider text-slate-400">
-                  Your AeroSettle Pay Tag
-                </span>
-                <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full">
-                  Ready to Receive
-                </span>
+            {/* Left Column: Pay Tag + Pending Requests Queue */}
+            <div className="md:col-span-5 space-y-5">
+              <div className="bg-white rounded-[26px] p-6 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] font-bold uppercase tracking-wider text-slate-400">
+                    Your AeroSettle Pay Tag
+                  </span>
+                  <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full">
+                    $0 Fee
+                  </span>
+                </div>
+
+                <div>
+                  <p className="text-[20px] font-bold text-slate-900">
+                    @atlasglobal • {data.company.primaryHubAirport}
+                  </p>
+                  <p className="text-[12px] text-slate-500 mt-1">
+                    When you send a payment request, the sender must approve it
+                    first before funds move or a receipt is finalized.
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-2xl bg-[#F2F2F7] flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] text-slate-700 truncate">
+                    {primaryWalletAddr}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(primaryWalletAddr);
+                      setCopiedTag(true);
+                      setTimeout(() => setCopiedTag(false), 1800);
+                    }}
+                    className="shrink-0 px-3 py-1.5 rounded-xl bg-white text-[12px] font-semibold text-[#007AFF] shadow-sm flex items-center gap-1 active:scale-95 transition"
+                  >
+                    {copiedTag ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        Copy
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
 
-              <div>
-                <p className="text-[22px] font-bold text-slate-900">
-                  @atlasglobal • {data.company.primaryHubAirport}
-                </p>
-                <p className="text-[13px] text-slate-500 mt-1 leading-relaxed">
-                  Share your AeroSettle Pay Tag or address with airlines,
-                  brokers, and FBOs to receive instant payments and automatic
-                  receipts.
-                </p>
-              </div>
+              {/* Pending Sender Approval List */}
+              <div className="bg-white rounded-[26px] p-5 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-[15px] font-bold text-slate-900">
+                    Awaiting Sender Approval
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-700">
+                    {pendingRequests.length} Pending
+                  </span>
+                </div>
 
-              <div className="p-3.5 rounded-2xl bg-[#F2F2F7] flex items-center justify-between gap-2">
-                <span className="font-mono text-[12px] text-slate-700 truncate">
-                  {primaryWalletAddr}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(primaryWalletAddr);
-                    setCopiedTag(true);
-                    setTimeout(() => setCopiedTag(false), 1800);
-                  }}
-                  className="shrink-0 px-3 py-1.5 rounded-xl bg-white text-[12px] font-semibold text-[#007AFF] shadow-sm flex items-center gap-1 active:scale-95 transition"
-                >
-                  {copiedTag ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
-                      Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                      Copy
-                    </>
-                  )}
-                </button>
+                {pendingRequests.length === 0 ? (
+                  <p className="text-[13px] text-slate-500 py-2">
+                    No pending requests. Send a request to see it wait here
+                    until the sender approves.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {pendingRequests.map((req) => (
+                      <div
+                        key={req.id}
+                        className="p-3.5 rounded-2xl bg-[#F2F2F7] space-y-2.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-[13px] font-bold text-slate-900 truncate">
+                              Sender: {req.payerName}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              To: {req.requesterName} • {req.airportIcao}
+                            </p>
+                          </div>
+                          <span className="text-[13px] font-bold text-slate-900 shrink-0">
+                            {req.currency} {formatUsd(req.amount)}
+                          </span>
+                        </div>
+
+                        {req.memoText && (
+                          <p className="text-[12px] text-slate-600">
+                            {req.memoText}
+                          </p>
+                        )}
+
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <span className="text-[11px] font-semibold text-amber-700 flex items-center gap-1">
+                            <Clock className="w-3 h-3" />
+                            Needs Sender Approval
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              onClick={() =>
+                                handleSenderRequestDecision(req.id, "DECLINED")
+                              }
+                              disabled={submitting}
+                              className="px-2.5 py-1.5 rounded-full bg-white text-slate-700 text-[11px] font-semibold border border-black/5"
+                            >
+                              Decline
+                            </button>
+                            <button
+                              onClick={() =>
+                                handleSenderRequestDecision(req.id, "APPROVED")
+                              }
+                              disabled={submitting}
+                              className="px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
+                            >
+                              Sender Approve
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Record Incoming Payment & Receipt */}
+            {/* Right Column: Receiver Sends a Payment Request */}
             <form
-              onSubmit={handleReceivePayment}
+              onSubmit={handleSendPaymentRequest}
               className="md:col-span-7 bg-white rounded-[26px] p-6 shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] space-y-4"
             >
               <div>
                 <h2 className="text-[18px] font-bold text-slate-900">
-                  Receive Payment & Save Receipt
+                  Request Money from a Sender
                 </h2>
                 <p className="text-[13px] text-slate-500 mt-0.5">
-                  Log an incoming payment from a partner to create an official
-                  receipt in your records.
+                  Send a payment request to an airline, FBO, or charter partner.
+                  The sender must approve the transaction before any money moves.
                 </p>
               </div>
 
-              {/* Quick Sender Pills */}
+              {/* Quick Western Hemisphere Sender Pills */}
               <div className="flex flex-wrap gap-2">
                 {[
-                  "Lufthansa Codeshare",
-                  "Emirates SkyCargo",
+                  "Bahamasair Charter Ops",
+                  "Copa Airlines Panama",
+                  "LATAM Cargo South America",
+                  "Avianca Fuel Desk",
                   "Delta Charter Ops",
-                  "Signature Flight Support",
                 ].map((preset) => (
                   <button
                     key={preset}
                     type="button"
-                    onClick={() => setReceiveSender(preset)}
+                    onClick={() => setRequestPayer(preset)}
                     className={`px-3 py-1.5 rounded-full text-[12px] font-semibold transition ${
-                      receiveSender === preset
+                      requestPayer === preset
                         ? "bg-[#007AFF] text-white"
                         : "bg-[#F2F2F7] text-slate-700 hover:bg-slate-200"
                     }`}
@@ -1268,9 +1561,9 @@ export default function AeroSettleApp() {
               <div className="space-y-3">
                 <input
                   type="text"
-                  placeholder="Who paid you? (Airline, Charter, FBO...)"
-                  value={receiveSender}
-                  onChange={(e) => setReceiveSender(e.target.value)}
+                  placeholder="Sender who will approve & pay (e.g. Bahamasair)"
+                  value={requestPayer}
+                  onChange={(e) => setRequestPayer(e.target.value)}
                   className="w-full px-3.5 py-3 rounded-xl bg-[#F2F2F7] text-[14px] outline-none placeholder:text-slate-400"
                 />
 
@@ -1280,36 +1573,41 @@ export default function AeroSettleApp() {
                     step="0.01"
                     min="1"
                     placeholder="Amount"
-                    value={receiveAmount}
-                    onChange={(e) => setReceiveAmount(e.target.value)}
+                    value={requestAmount}
+                    onChange={(e) => setRequestAmount(e.target.value)}
                     className="col-span-2 px-3.5 py-3 rounded-xl bg-[#F2F2F7] text-[16px] font-bold tabular-nums outline-none"
                   />
                   <select
-                    value={receiveCurrency}
-                    onChange={(e) => setReceiveCurrency(e.target.value)}
+                    value={requestCurrency}
+                    onChange={(e) => setRequestCurrency(e.target.value)}
                     className="px-3 py-3 rounded-xl bg-[#F2F2F7] text-[14px] font-semibold outline-none"
                   >
                     <option value="USD">USD</option>
+                    <option value="BSD">BSD (Bahamas)</option>
+                    <option value="BRL">BRL (Brazil)</option>
+                    <option value="COP">COP (Colombia)</option>
+                    <option value="CLP">CLP (Chile)</option>
+                    <option value="PEN">PEN (Peru)</option>
+                    <option value="ARS">ARS (Argentina)</option>
+                    <option value="MXN">MXN (Mexico)</option>
+                    <option value="CAD">CAD (Canada)</option>
                     <option value="EUR">EUR</option>
-                    <option value="GBP">GBP</option>
-                    <option value="AED">AED</option>
-                    <option value="SGD">SGD</option>
                   </select>
                 </div>
 
                 <div className="grid grid-cols-3 gap-2.5">
                   <input
                     type="text"
-                    placeholder="Airport (KJFK)"
-                    value={receiveAirport}
-                    onChange={(e) => setReceiveAirport(e.target.value)}
+                    placeholder="Airport (MYNN)"
+                    value={requestAirport}
+                    onChange={(e) => setRequestAirport(e.target.value)}
                     className="px-3.5 py-3 rounded-xl bg-[#F2F2F7] text-[14px] uppercase outline-none"
                   />
                   <input
                     type="text"
-                    placeholder="Note (e.g. Charter deposit)"
-                    value={receiveNote}
-                    onChange={(e) => setReceiveNote(e.target.value)}
+                    placeholder="Note (e.g. Nassau charter handling)"
+                    value={requestNote}
+                    onChange={(e) => setRequestNote(e.target.value)}
                     className="col-span-2 px-3.5 py-3 rounded-xl bg-[#F2F2F7] text-[14px] outline-none"
                   />
                 </div>
@@ -1322,16 +1620,16 @@ export default function AeroSettleApp() {
               >
                 <ArrowDownLeft className="w-4 h-4" />
                 {submitting
-                  ? "Saving Receipt..."
-                  : "Receive Payment & Get Receipt"}
+                  ? "Sending Request..."
+                  : "Send Request for Sender Approval"}
               </button>
             </form>
           </div>
         )}
 
-        {/* ================= BANK / MOONPAY TAB ================= */}
+        {/* ================= BANK / COINBASE BUSINESS TAB ================= */}
         {activeTab === "bank" && (
-          <MoonPayBankView
+          <CoinbaseBankView
             availableBalance={
               data.treasuryAccounts?.[0]?.availableBalance ||
               data.kpis.totalTreasuryUsd
@@ -1361,7 +1659,6 @@ export default function AeroSettleApp() {
                 />
               </div>
 
-              {/* iOS Segmented Control */}
               <div className="p-1 rounded-2xl bg-black/[0.06] grid grid-cols-3 gap-1 sm:w-64 shrink-0">
                 {(["ALL", "SENT", "RECEIVED"] as const).map((tab) => (
                   <button
@@ -1383,7 +1680,6 @@ export default function AeroSettleApp() {
               </div>
             </div>
 
-            {/* Export Bar */}
             <div className="flex items-center justify-between px-1">
               <span className="text-[13px] font-semibold text-slate-500">
                 {filteredReceipts.length} Receipt Record
@@ -1407,7 +1703,6 @@ export default function AeroSettleApp() {
               </div>
             </div>
 
-            {/* All Receipts List */}
             <div className="bg-white rounded-[26px] overflow-hidden shadow-[0_2px_12px_rgba(0,0,0,0.04)] border border-black/[0.04] divide-y divide-slate-100">
               {filteredReceipts.length === 0 ? (
                 <div className="p-10 text-center text-[14px] text-slate-500">
@@ -1483,7 +1778,7 @@ export default function AeroSettleApp() {
         )}
       </main>
 
-      {/* Mobile / iPhone Frosted Bottom Tab Bar (hidden on iPad/Desktop) */}
+      {/* Mobile / iPhone Frosted Bottom Tab Bar */}
       <nav
         aria-label="Mobile navigation"
         className="md:hidden fixed bottom-0 inset-x-0 bg-white/85 backdrop-blur-xl border-t border-black/[0.06] px-2 pt-2 pb-5 grid grid-cols-5 gap-1 z-30"
@@ -1506,9 +1801,13 @@ export default function AeroSettleApp() {
             >
               <div className="relative">
                 <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 1.9} />
-                {item.id === "receipts" && data.transactions.length > 0 && (
-                  <span className="absolute -top-1.5 -right-2.5 px-1 min-w-[16px] h-4 rounded-full bg-[#007AFF] text-white text-[9px] font-bold flex items-center justify-center">
-                    {data.transactions.length}
+                {item.badge !== undefined && item.badge > 0 && (
+                  <span
+                    className={`absolute -top-1.5 -right-2.5 px-1 min-w-[16px] h-4 rounded-full text-white text-[9px] font-bold flex items-center justify-center ${
+                      item.id === "receive" ? "bg-amber-500" : "bg-[#007AFF]"
+                    }`}
+                  >
+                    {item.badge}
                   </span>
                 )}
               </div>

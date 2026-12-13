@@ -269,11 +269,24 @@ export function ReceiptSheetModal({
             </div>
 
             <div className="px-4 py-3.5 flex items-center justify-between gap-3">
-              <span className="text-slate-500">Fee</span>
-              <span className="font-medium text-slate-900">
-                ${transaction.feeAmountUsd}
+              <span className="text-slate-500">Transfer Fee</span>
+              <span className="font-semibold text-emerald-600">
+                ${transaction.feeAmountUsd}{" "}
+                {Number(transaction.feeAmountUsd) === 0 ? "(No Fee)" : ""}
               </span>
             </div>
+
+            {typeof transaction.spreadBps === "number" &&
+              transaction.spreadBps > 0 && (
+                <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                  <span className="text-slate-500">FX Rate (Spread)</span>
+                  <span className="font-medium text-slate-900">
+                    1 {transaction.sourceCurrency} = {transaction.exchangeRate}{" "}
+                    {transaction.destinationCurrency} (
+                    {(transaction.spreadBps / 100).toFixed(2)}%)
+                  </span>
+                </div>
+              )}
 
             {transaction.memoText && (
               <div className="px-4 py-3.5">
