@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { DecimalMoney } from "@/lib/decimal";
+import { getSessionFromRequest, toPublicAccount } from "@/lib/auth";
 import {
   appendAuditLog,
-  checkActiveUserPermission,
   createInitialSeedDatabase,
   loadDatabase,
   saveDatabase,
@@ -12,6 +12,7 @@ import {
   AVIATION_SETTLEMENT_CORRIDORS,
   convertCurrencyAmount,
   generateModularPaymentQuote,
+  getProfitableSpreadBps,
   USD_FX_RATES,
 } from "@/services/payment-rails";
 import {
@@ -24,35 +25,89 @@ import {
   ExecutionClassification,
   InvoiceLineItemRecord,
   InvoiceRecord,
-  PaymentCorridorSpec,
   PaymentRecord,
   PaymentRequestRecord,
   SettlementRail,
+  TenantAccountRecord,
   TransactionLedgerRecord,
+  UserRole,
   XrplNetworkMode,
 } from "@/types/aerosettle";
 
-export async function GET() {
-  const db = loadDatabase();
-  const activeUser =
-    db.users.find((u) => u.id === db.activeUserId) || db.users[0];
-  const activePermissions =
-    db.rolePermissions.find((rp) => rp.role === activeUser.role) ||
-    db.rolePermissions[0];
+function actorFromAccount(account: TenantAccountRecord): {
+  id: string;
+  fullName: string;
+  role: UserRole;
+} {
+  return {
+    id: account.id,
+    fullName: account.fullName,
+    role: account.tenantType === "ADMIN" ? "ADMINISTRATOR" : "FINANCE_OPERATOR",
+  };
+}
 
-  // Compute Executive KPIs using precise DecimalMoney arithmetic
-  let totalVolumeUsd = DecimalMoney.zero();
+function syncLegacyAtlasBalance(
+  db: ReturnType<typeof loadDatabase>,
+  account: TenantAccountRecord
+) {
+  if (account.id === "acc_cust_atlas_01" && db.treasuryAccounts?.[0]) {
+    db.treasuryAccounts[0].availableBalance = account.operatingBalanceUsd;
+    db.treasuryAccounts[0].usdEquivalent = account.operatingBalanceUsd;
+    db.treasuryAccounts[0].lastSyncedAt = new Date().toISOString();
+  }
+}
+
+function buildEffectiveRates(
+  spreadOverridesBps: Record<string, number>
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [currency, rateStr] of Object.entries(USD_FX_RATES)) {
+    const mid = Number(rateStr || "1");
+    const bps = getProfitableSpreadBps(
+      "USD",
+      currency,
+      currency !== "USD",
+      spreadOverridesBps
+    );
+    const applied = bps === 0 ? mid : mid * (1 - bps / 10000);
+    out[currency] = applied.toFixed(6);
+  }
+  return out;
+}
+
+export async function GET(req: NextRequest) {
+  const ctx = getSessionFromRequest(req);
+  if (!ctx) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const db = loadDatabase();
+  const account = db.accounts.find((a) => a.id === ctx.account.id) || ctx.account;
+  const isAdmin = account.tenantType === "ADMIN";
+
+  const scopedBeneficiaries = db.beneficiaries.filter(
+    (b) => !b.ownerUserId || b.ownerUserId === account.id
+  );
+  const scopedPayments = db.payments.filter(
+    (p) => p.ownerUserId === account.id
+  );
+  const scopedTransactionsRaw = db.transactions.filter(
+    (tx) => tx.ownerUserId === account.id
+  );
+  const scopedPaymentRequests = (db.paymentRequests || []).filter(
+    (r) => r.requesterUserId === account.id || r.payerUserId === account.id
+  );
+
+  let totalSentUsd = DecimalMoney.zero();
+  let totalReceivedUsd = DecimalMoney.zero();
   let completedCount = 0;
   let pendingCount = 0;
   let totalSettlementSec = 0;
 
-  for (const p of db.payments) {
+  for (const p of scopedPayments) {
     if (p.status === "COMPLETED") {
-      totalVolumeUsd = totalVolumeUsd.add(
-        DecimalMoney.fromString(p.usdEquivalent)
-      );
       completedCount++;
-      totalSettlementSec += p.settlementDurationSec || 15;
+      totalSettlementSec += p.settlementDurationSec || 12;
     } else if (
       p.status === "AWAITING_APPROVAL" ||
       p.status === "PENDING_SETTLEMENT" ||
@@ -62,99 +117,144 @@ export async function GET() {
     }
   }
 
-  let totalTreasuryUsd = DecimalMoney.zero();
-  for (const acc of db.treasuryAccounts) {
-    totalTreasuryUsd = totalTreasuryUsd.add(
-      DecimalMoney.fromString(acc.usdEquivalent)
-    );
-  }
-
-  let outstandingPayablesUsd = DecimalMoney.zero();
-  for (const inv of db.invoices) {
-    if (inv.status !== "PAID") {
-      outstandingPayablesUsd = outstandingPayablesUsd.add(
-        DecimalMoney.fromString(inv.usdEquivalent)
+  for (const tx of scopedTransactionsRaw) {
+    if (tx.status !== "COMPLETED") continue;
+    if (tx.direction === "RECEIVED") {
+      totalReceivedUsd = totalReceivedUsd.add(
+        DecimalMoney.fromString(tx.usdEquivalent)
+      );
+    } else {
+      totalSentUsd = totalSentUsd.add(
+        DecimalMoney.fromString(tx.usdEquivalent)
       );
     }
   }
 
   const avgSettlementSec =
-    completedCount > 0 ? Math.round(totalSettlementSec / completedCount) : 15;
+    completedCount > 0 ? Math.round(totalSettlementSec / completedCount) : 12;
 
-  let totalReceivedUsd = DecimalMoney.zero();
-  let totalSpreadRevenueUsd = DecimalMoney.zero();
-  for (const tx of db.transactions) {
-    if (tx.direction === "RECEIVED" && tx.status === "COMPLETED") {
-      totalReceivedUsd = totalReceivedUsd.add(
-        DecimalMoney.fromString(tx.usdEquivalent)
+  // Never leak company spread profits or other customers' data to CUSTOMER tenants
+  const scopedTransactions = isAdmin
+    ? scopedTransactionsRaw
+    : scopedTransactionsRaw.map(
+        ({ spreadRevenueUsd: _sr, spreadBps: _sb, ...rest }) => {
+          void _sr;
+          void _sb;
+          return rest;
+        }
       );
-    }
-    if (tx.spreadRevenueUsd && tx.status === "COMPLETED") {
-      totalSpreadRevenueUsd = totalSpreadRevenueUsd.add(
-        DecimalMoney.fromString(tx.spreadRevenueUsd)
-      );
-    }
-  }
+
+  const peerProfiles = db.accounts
+    .filter(
+      (a) =>
+        a.tenantType === "CUSTOMER" &&
+        a.status === "ACTIVE" &&
+        a.id !== account.id
+    )
+    .map((a) => ({
+      id: a.id,
+      fullName: a.fullName,
+      companyName: a.companyName,
+      payTag: a.payTag,
+      homeAirportIcao: a.homeAirportIcao,
+      aviationCategory: a.aviationCategory,
+      defaultCurrency: a.defaultCurrency,
+      classicAddress: a.wallet.classicAddress,
+      kybStatus: a.kybStatus,
+    }));
 
   return NextResponse.json({
-    ...db,
-    activeUser,
-    activePermissions,
+    isDemoEnvironment: db.isDemoEnvironment,
+    xrplNetworkMode: db.xrplNetworkMode,
+    currentUser: toPublicAccount(account),
+    company: {
+      ...db.company,
+      legalName: account.companyName || account.fullName,
+      primaryHubAirport: account.homeAirportIcao || db.company.primaryHubAirport,
+    },
+    beneficiaries: scopedBeneficiaries,
+    peerProfiles,
+    payments: scopedPayments,
+    paymentRequests: scopedPaymentRequests,
+    transactions: scopedTransactions,
+    treasuryAccounts: [
+      {
+        id: `acct_${account.id}`,
+        currency: "USD",
+        availableBalance: account.operatingBalanceUsd,
+      },
+    ],
+    wallets: [
+      {
+        id: account.id,
+        companyId: db.company.id,
+        label: `${account.companyName || account.fullName} XRPL Wallet`,
+        network: account.wallet.network,
+        classicAddress: account.wallet.classicAddress,
+        publicKey: account.wallet.publicKey,
+        algorithm: account.wallet.algorithm,
+        isSimulated: db.xrplNetworkMode === "SIMULATION_SANDBOX",
+      },
+    ],
     corridors: AVIATION_SETTLEMENT_CORRIDORS,
     fxRates: USD_FX_RATES,
+    effectiveRates: buildEffectiveRates(db.spreadOverridesBps || {}),
     kpis: {
-      totalVolumeUsd: totalVolumeUsd.toFixed(2),
-      totalPaymentsSentUsd: totalVolumeUsd.toFixed(2),
+      totalVolumeUsd: totalSentUsd.toFixed(2),
+      totalPaymentsSentUsd: totalSentUsd.toFixed(2),
       totalPaymentsReceivedUsd: totalReceivedUsd.toFixed(2),
-      totalSpreadRevenueUsd: totalSpreadRevenueUsd.toFixed(2),
       completedPaymentsCount: completedCount,
       pendingPaymentsCount: pendingCount,
       averageSettlementSec: avgSettlementSec,
-      totalTreasuryUsd: totalTreasuryUsd.toFixed(2),
-      outstandingPayablesUsd: outstandingPayablesUsd.toFixed(2),
+      totalTreasuryUsd: account.operatingBalanceUsd,
+      operatingBalanceUsd: account.operatingBalanceUsd,
     },
   });
 }
 
 export async function POST(req: NextRequest) {
   try {
+    const ctx = getSessionFromRequest(req);
+    if (!ctx) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const body = await req.json();
     const { action } = body;
     let db = loadDatabase();
+    const account = db.accounts.find((a) => a.id === ctx.account.id);
+    if (!account) {
+      return NextResponse.json({ error: "Account not found." }, { status: 404 });
+    }
+    const actor = actorFromAccount(account);
 
     if (action === "RESET_DEMO_DATA") {
+      if (account.tenantType !== "ADMIN") {
+        return NextResponse.json(
+          { error: "Forbidden: Only administrators can reset demo data." },
+          { status: 403 }
+        );
+      }
       db = createInitialSeedDatabase();
       saveDatabase(db);
       return NextResponse.json({ ok: true, message: "Demo database reset." });
     }
 
-    if (action === "SWITCH_ROLE_USER") {
-      const targetUser = db.users.find((u) => u.id === body.userId);
-      if (!targetUser) {
+    if (action === "SWITCH_XRPL_NETWORK") {
+      if (account.tenantType !== "ADMIN") {
         return NextResponse.json(
-          { error: "Selected user not found." },
-          { status: 400 }
+          { error: "Forbidden: Only administrators can change platform network." },
+          { status: 403 }
         );
       }
-      db.activeUserId = targetUser.id;
-      appendAuditLog(db, {
-        action: "AUTH_SESSION_ROLE_SWITCHED",
-        entityType: "AUTH",
-        entityId: targetUser.id,
-        summary: `Switched active authenticated session to ${targetUser.fullName} (${targetUser.role}).`,
-      });
-      saveDatabase(db);
-      return NextResponse.json({ ok: true, activeUser: targetUser });
-    }
-
-    if (action === "SWITCH_XRPL_NETWORK") {
       const mode = body.networkMode as XrplNetworkMode;
       db.xrplNetworkMode = mode;
       appendAuditLog(db, {
         action: "XRPL_NETWORK_MODE_CHANGED",
         entityType: "WALLET",
-        entityId: db.wallets[0]?.id || "wal_xrpl",
+        entityId: account.id,
         summary: `Switched XRPL service layer network target to ${mode}.`,
+        actor,
       });
       saveDatabase(db);
       return NextResponse.json({ ok: true, xrplNetworkMode: mode });
@@ -163,26 +263,238 @@ export async function POST(req: NextRequest) {
     if (action === "CREATE_QUOTE") {
       const quote = generateModularPaymentQuote({
         sourceCurrency: body.sourceCurrency || "USD",
-        destinationCurrency: body.destinationCurrency || "AED",
+        destinationCurrency: body.destinationCurrency || "BSD",
         sourceAmount: String(body.sourceAmount || "10000"),
         settlementRail: (body.settlementRail || "XRPL_BRIDGE") as SettlementRail,
+        isInternational: body.isInternational,
+        customSpreadsBps: db.spreadOverridesBps,
       });
+      if (account.tenantType === "CUSTOMER") {
+        const { spreadRevenueUsd: _sr, ...publicQuote } = quote;
+        void _sr;
+        return NextResponse.json({ ok: true, quote: publicQuote });
+      }
       return NextResponse.json({ ok: true, quote });
     }
 
     if (action === "CREATE_PAYMENT") {
-      const perm = checkActiveUserPermission(db, "canCreatePayment");
-      if (!perm.allowed) {
+      const sourceAmountMoney = DecimalMoney.fromString(
+        String(body.sourceAmount || "0")
+      );
+      if (!sourceAmountMoney.greaterThan(DecimalMoney.zero())) {
         return NextResponse.json(
-          {
-            error: `Access Denied: Role '${perm.user.role}' does not have permission to initiate payments.`,
-          },
-          { status: 403 }
+          { error: "Payment amount must be greater than zero." },
+          { status: 400 }
         );
       }
 
+      const settlementRail = (body.settlementRail ||
+        "XRPL_BRIDGE") as SettlementRail;
+      const nowIso = new Date().toISOString();
+      const paymentRef = `PAY-2026-${Math.floor(90500 + Math.random() * 8999)}`;
+      const paymentId = `pay_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+
+      // P2P transfer to another registered AeroSettle customer profile
+      if (body.recipientUserId) {
+        const recipientAcc = db.accounts.find(
+          (a) =>
+            a.id === body.recipientUserId &&
+            a.tenantType === "CUSTOMER" &&
+            a.status === "ACTIVE"
+        );
+        if (!recipientAcc) {
+          return NextResponse.json(
+            { error: "Recipient AeroSettle profile not found." },
+            { status: 404 }
+          );
+        }
+        if (recipientAcc.id === account.id) {
+          return NextResponse.json(
+            { error: "Cannot send a P2P transfer to your own profile." },
+            { status: 400 }
+          );
+        }
+
+        const destCurrency =
+          String(body.destinationCurrency || recipientAcc.defaultCurrency || "USD").toUpperCase();
+        const quote = generateModularPaymentQuote({
+          sourceCurrency: "USD",
+          destinationCurrency: destCurrency,
+          sourceAmount: sourceAmountMoney.toFixed(2),
+          settlementRail,
+          isInternational: destCurrency !== "USD",
+          customSpreadsBps: db.spreadOverridesBps,
+        });
+
+        const usdEqMoney = DecimalMoney.fromString(quote.sourceAmount);
+        const senderBal = DecimalMoney.fromString(account.operatingBalanceUsd);
+        if (usdEqMoney.greaterThan(senderBal)) {
+          return NextResponse.json(
+            {
+              error: `Insufficient balance ($${senderBal.toFixed(2)} available). Deposit funds via Bank first.`,
+            },
+            { status: 400 }
+          );
+        }
+
+        // Debit sender, credit recipient (net of spread if cross-currency)
+        const nextSenderBal = senderBal.subtract(usdEqMoney);
+        account.operatingBalanceUsd = nextSenderBal.toFixed(2);
+        syncLegacyAtlasBalance(db, account);
+
+        const spreadRevMoney = DecimalMoney.fromString(
+          quote.spreadRevenueUsd || "0.00"
+        );
+        const recipientCreditUsd =
+          destCurrency === "USD"
+            ? usdEqMoney
+            : usdEqMoney.subtract(spreadRevMoney);
+        const recBal = DecimalMoney.fromString(recipientAcc.operatingBalanceUsd);
+        recipientAcc.operatingBalanceUsd = recBal
+          .add(recipientCreditUsd)
+          .toFixed(2);
+        syncLegacyAtlasBalance(db, recipientAcc);
+
+        let xrplRecord = undefined;
+        let executionClassification: ExecutionClassification =
+          "COMPLETED_EXTERNAL_FIAT_SETTLEMENT";
+        if (settlementRail === "XRPL_BRIDGE") {
+          xrplRecord = buildXrplSettlementRecord({
+            walletId: account.id,
+            network: db.xrplNetworkMode,
+            sourceAddress: account.wallet.classicAddress,
+            destinationAddress: recipientAcc.wallet.classicAddress,
+            xrpAmountDecimal: quote.bridgeXrpUnits || "1000.000000",
+            deliveredCurrency: quote.destinationCurrency,
+            deliveredValue: quote.destinationAmount,
+            paymentReference: paymentRef,
+            aircraftTailNumber: body.aircraftTailNumber || "N789AS",
+            airportIcao: recipientAcc.homeAirportIcao,
+          });
+          executionClassification = xrplRecord.executionClassification;
+        }
+
+        const p2pPayment: PaymentRecord = {
+          id: paymentId,
+          paymentReference: paymentRef,
+          companyId: db.company.id,
+          ownerUserId: account.id,
+          recipientUserId: recipientAcc.id,
+          beneficiaryId: recipientAcc.id,
+          beneficiaryName: `${recipientAcc.companyName} (${recipientAcc.payTag})`,
+          beneficiaryCountry: "AeroSettle P2P Network",
+          beneficiaryCategory: recipientAcc.aviationCategory,
+          initiatorUserId: account.id,
+          initiatorName: account.fullName,
+          quoteId: quote.id,
+          sourceCurrency: "USD",
+          sourceAmount: quote.sourceAmount,
+          destinationCurrency: quote.destinationCurrency,
+          destinationAmount: quote.destinationAmount,
+          usdEquivalent: quote.sourceAmount,
+          exchangeRate: quote.appliedRate,
+          totalFeeUsd: "0.00",
+          settlementRail,
+          status: "COMPLETED",
+          executionClassification,
+          purposeCode: "P2P_AVIATION_TRANSFER",
+          aircraftTailNumber: body.aircraftTailNumber || "N789AS",
+          airportIcao:
+            String(body.airportIcao || recipientAcc.homeAirportIcao).toUpperCase(),
+          memoText:
+            body.memoText ||
+            `P2P Transfer to ${recipientAcc.payTag} (${recipientAcc.homeAirportIcao})`,
+          requiresDualApproval: false,
+          requiredApprovalsCount: 1,
+          approvals: [],
+          xrplRecord,
+          externalBankRef: `P2P-XRPL-${Date.now().toString().slice(-6)}`,
+          settlementDurationSec: quote.estimatedTimeSec,
+          submittedAt: nowIso,
+          completedAt: nowIso,
+          createdAt: nowIso,
+        };
+        db.payments.unshift(p2pPayment);
+
+        const txRef = `TXN-AS-${paymentRef.replace("PAY-", "")}`;
+        const senderTx: TransactionLedgerRecord = {
+          id: `tx_${Date.now()}_s`,
+          transactionReference: txRef,
+          direction: "SENT",
+          ownerUserId: account.id,
+          counterpartyUserId: recipientAcc.id,
+          customerPayTag: account.payTag,
+          paymentId: p2pPayment.id,
+          paymentReference: p2pPayment.paymentReference,
+          companyId: db.company.id,
+          beneficiaryId: recipientAcc.id,
+          senderName: `${account.companyName} (${account.payTag})`,
+          recipientName: `${recipientAcc.companyName} (${recipientAcc.payTag})`,
+          recipientCountry: "AeroSettle P2P",
+          recipientCategory: recipientAcc.aviationCategory,
+          airportIcao: p2pPayment.airportIcao || recipientAcc.homeAirportIcao,
+          aircraftTailNumber: p2pPayment.aircraftTailNumber,
+          memoText: p2pPayment.memoText,
+          sourceCurrency: "USD",
+          sourceAmount: quote.sourceAmount,
+          destinationCurrency: quote.destinationCurrency,
+          destinationAmount: quote.destinationAmount,
+          usdEquivalent: quote.sourceAmount,
+          exchangeRate: quote.appliedRate,
+          feeAmountUsd: "0.00",
+          spreadBps: quote.corridorSpreadBps,
+          spreadRevenueUsd: quote.spreadRevenueUsd || "0.00",
+          settlementRail,
+          status: "COMPLETED",
+          executionClassification,
+          settlementDurationSec: quote.estimatedTimeSec,
+          externalBankRef: p2pPayment.externalBankRef,
+          xrplTxHash: xrplRecord?.txHash ?? null,
+          simulationTraceId: xrplRecord?.simulationTraceId ?? null,
+          xrplRecord,
+          createdAt: nowIso,
+          settledAt: nowIso,
+        };
+
+        // Matching inbound receipt for recipient (0 spread revenue so Admin totals never double-count)
+        const receiverTx: TransactionLedgerRecord = {
+          ...senderTx,
+          id: `tx_${Date.now()}_r`,
+          transactionReference: `${txRef}-RCV`,
+          direction: "RECEIVED",
+          ownerUserId: recipientAcc.id,
+          counterpartyUserId: account.id,
+          customerPayTag: recipientAcc.payTag,
+          spreadBps: 0,
+          spreadRevenueUsd: "0.00",
+        };
+
+        db.transactions.unshift(senderTx);
+        db.transactions.unshift(receiverTx);
+
+        appendAuditLog(db, {
+          action: "P2P_PAYMENT_COMPLETED",
+          entityType: "PAYMENT",
+          entityId: p2pPayment.id,
+          summary: `${account.payTag} sent $${quote.sourceAmount} USD to ${recipientAcc.payTag} via ${settlementRail}.`,
+          actor,
+        });
+        saveDatabase(db);
+
+        const { spreadRevenueUsd: _sr, ...publicQuote } = quote;
+        void _sr;
+        return NextResponse.json({
+          ok: true,
+          payment: p2pPayment,
+          quote: account.tenantType === "CUSTOMER" ? publicQuote : quote,
+        });
+      }
+
+      // Supplier / Beneficiary Payment
       const beneficiary = db.beneficiaries.find(
-        (b) => b.id === body.beneficiaryId
+        (b) =>
+          b.id === body.beneficiaryId &&
+          (!b.ownerUserId || b.ownerUserId === account.id)
       );
       if (!beneficiary) {
         return NextResponse.json(
@@ -201,16 +513,6 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const sourceAmountMoney = DecimalMoney.fromString(body.sourceAmount || "0");
-      if (!sourceAmountMoney.greaterThan(DecimalMoney.zero())) {
-        return NextResponse.json(
-          { error: "Payment amount must be greater than zero." },
-          { status: 400 }
-        );
-      }
-
-      const settlementRail = (body.settlementRail ||
-        "XRPL_BRIDGE") as SettlementRail;
       const quote = generateModularPaymentQuote({
         sourceCurrency: body.sourceCurrency || "USD",
         destinationCurrency:
@@ -218,6 +520,7 @@ export async function POST(req: NextRequest) {
         sourceAmount: sourceAmountMoney.toFixed(2),
         settlementRail,
         isInternational: beneficiary.countryCode !== "US",
+        customSpreadsBps: db.spreadOverridesBps,
       });
 
       if (!quote.corridorSupported) {
@@ -236,37 +539,47 @@ export async function POST(req: NextRequest) {
       );
 
       const usdEqMoney = DecimalMoney.fromString(conv.usdEquivalent);
+      const currentBal = DecimalMoney.fromString(account.operatingBalanceUsd);
+      if (!body.saveAsDraft && usdEqMoney.greaterThan(currentBal)) {
+        return NextResponse.json(
+          {
+            error: `Insufficient balance ($${currentBal.toFixed(2)} available). Deposit funds via Bank first.`,
+          },
+          { status: 400 }
+        );
+      }
+
       const thresholdMoney = DecimalMoney.fromString(
         db.company.dualControlThresholdUsd
       );
       const needsApproval =
         body.saveAsDraft !== true &&
-        (usdEqMoney.greaterThanOrEqual(thresholdMoney) ||
-          beneficiary.verificationStatus !== "VERIFIED" ||
-          !perm.rolePerm.canApprovePayment);
-
-      const paymentRef = `PAY-2026-${Math.floor(90500 + Math.random() * 8999)}`;
-      const paymentId = `pay_${Date.now()}`;
-      const nowIso = new Date().toISOString();
+        usdEqMoney.greaterThanOrEqual(thresholdMoney) &&
+        !body.forceImmediateAuthorizedExecution;
 
       let status: PaymentRecord["status"] = "COMPLETED";
       let executionClassification: ExecutionClassification =
         "SIMULATED_PAYMENT";
       let xrplRecord = undefined;
       let externalBankRef: string | undefined = undefined;
-      let settlementDurationSec: number | undefined = quote.estimatedTimeSec;
+      const settlementDurationSec: number | undefined = quote.estimatedTimeSec;
 
       if (body.saveAsDraft) {
         status = "DRAFT";
-      } else if (needsApproval && !body.forceImmediateAuthorizedExecution) {
+      } else if (needsApproval) {
         status = "AWAITING_APPROVAL";
       } else {
         status = "COMPLETED";
+        account.operatingBalanceUsd = currentBal
+          .subtract(usdEqMoney)
+          .toFixed(2);
+        syncLegacyAtlasBalance(db, account);
+
         if (settlementRail === "XRPL_BRIDGE") {
           xrplRecord = buildXrplSettlementRecord({
-            walletId: db.wallets[0].id,
+            walletId: account.id,
             network: db.xrplNetworkMode,
-            sourceAddress: db.wallets[0].classicAddress,
+            sourceAddress: account.wallet.classicAddress,
             destinationAddress:
               beneficiary.xrplDestinationAddr ||
               "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh",
@@ -291,12 +604,13 @@ export async function POST(req: NextRequest) {
         id: paymentId,
         paymentReference: paymentRef,
         companyId: db.company.id,
+        ownerUserId: account.id,
         beneficiaryId: beneficiary.id,
         beneficiaryName: beneficiary.tradingName,
         beneficiaryCountry: beneficiary.countryName,
         beneficiaryCategory: beneficiary.category,
-        initiatorUserId: perm.user.id,
-        initiatorName: perm.user.fullName,
+        initiatorUserId: account.id,
+        initiatorName: account.fullName,
         quoteId: quote.id,
         invoiceId: body.invoiceId || undefined,
         invoiceNumber: body.invoiceNumber || undefined,
@@ -317,20 +631,18 @@ export async function POST(req: NextRequest) {
           body.memoText ||
           `Settlement to ${beneficiary.tradingName} (${beneficiary.airportIcao})`,
         requiresDualApproval: usdEqMoney.greaterThanOrEqual(thresholdMoney),
-        requiredApprovalsCount: usdEqMoney.greaterThanOrEqual(thresholdMoney)
-          ? 1
-          : 1,
+        requiredApprovalsCount: 1,
         approvals:
           status === "COMPLETED"
             ? [
                 {
                   id: `app_${Date.now()}`,
                   paymentId,
-                  approverId: perm.user.id,
-                  approverName: perm.user.fullName,
-                  approverRole: perm.user.role,
+                  approverId: account.id,
+                  approverName: account.fullName,
+                  approverRole: actor.role,
                   decision: "APPROVED",
-                  comment: "Authorized executive creation & release.",
+                  comment: "Authorized creation & settlement release.",
                   signature: `SIG-SHA256-${crypto
                     .createHash("sha256")
                     .update(paymentId)
@@ -352,7 +664,6 @@ export async function POST(req: NextRequest) {
       db.payments.unshift(newPayment);
 
       if (status === "COMPLETED") {
-        // Reconcile linked invoice if provided
         if (body.invoiceId) {
           const inv = db.invoices.find((i) => i.id === body.invoiceId);
           if (inv) {
@@ -365,11 +676,13 @@ export async function POST(req: NextRequest) {
           id: `tx_${Date.now()}`,
           transactionReference: `TXN-AS-${paymentRef.replace("PAY-", "")}`,
           direction: "SENT",
+          ownerUserId: account.id,
+          customerPayTag: account.payTag,
           paymentId: newPayment.id,
           paymentReference: newPayment.paymentReference,
           companyId: db.company.id,
           beneficiaryId: beneficiary.id,
-          senderName: db.company.legalName,
+          senderName: account.companyName || account.fullName,
           recipientName: beneficiary.tradingName,
           recipientCountry: beneficiary.countryName,
           recipientCategory: beneficiary.category,
@@ -407,30 +720,33 @@ export async function POST(req: NextRequest) {
             : `PAYMENT_CREATED_${status}`,
         entityType: "PAYMENT",
         entityId: newPayment.id,
-        summary: `Created ${paymentRef} (${quote.sourceCurrency} ${quote.sourceAmount} -> ${quote.destinationCurrency} ${quote.destinationAmount}) to ${beneficiary.tradingName} via ${settlementRail} [Status: ${status}].`,
+        summary: `${account.payTag} created ${paymentRef} (${quote.sourceCurrency} ${quote.sourceAmount} -> ${quote.destinationCurrency} ${quote.destinationAmount}) to ${beneficiary.tradingName} via ${settlementRail} [Status: ${status}].`,
+        actor,
       });
 
       saveDatabase(db);
-      return NextResponse.json({ ok: true, payment: newPayment, quote });
+      const { spreadRevenueUsd: _sr, ...publicQuote } = quote;
+      void _sr;
+      return NextResponse.json({
+        ok: true,
+        payment: newPayment,
+        quote: account.tenantType === "CUSTOMER" ? publicQuote : quote,
+      });
     }
 
     if (action === "APPROVE_OR_REJECT_PAYMENT") {
-      const perm = checkActiveUserPermission(db, "canApprovePayment");
-      if (!perm.allowed) {
-        return NextResponse.json(
-          {
-            error: `Access Denied: Role '${perm.user.role}' cannot approve or reject queued payments.`,
-          },
-          { status: 403 }
-        );
-      }
-
       const payment = db.payments.find((p) => p.id === body.paymentId);
       if (!payment) {
         return NextResponse.json(
           { error: "Payment not found." },
           { status: 404 }
         );
+      }
+      if (
+        account.tenantType !== "ADMIN" &&
+        payment.ownerUserId !== account.id
+      ) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
 
       const decision = body.decision === "REJECTED" ? "REJECTED" : "APPROVED";
@@ -439,18 +755,18 @@ export async function POST(req: NextRequest) {
       payment.approvals.push({
         id: `app_${Date.now()}`,
         paymentId: payment.id,
-        approverId: perm.user.id,
-        approverName: perm.user.fullName,
-        approverRole: perm.user.role,
+        approverId: account.id,
+        approverName: account.fullName,
+        approverRole: actor.role,
         decision,
         comment:
           body.comment ||
           (decision === "APPROVED"
-            ? "Dual-control verification passed; settlement released."
-            : "Cancelled by approver."),
+            ? "Verification passed; settlement released."
+            : "Cancelled by sender."),
         signature: `SIG-SHA256-${crypto
           .createHash("sha256")
-          .update(`${payment.id}:${perm.user.id}:${nowIso}`)
+          .update(`${payment.id}:${account.id}:${nowIso}`)
           .digest("hex")
           .slice(0, 10)
           .toUpperCase()}`,
@@ -460,6 +776,19 @@ export async function POST(req: NextRequest) {
       if (decision === "REJECTED") {
         payment.status = "CANCELLED";
       } else {
+        const ownerAcc =
+          db.accounts.find((a) => a.id === payment.ownerUserId) || account;
+        const ownerBal = DecimalMoney.fromString(ownerAcc.operatingBalanceUsd);
+        const usdEq = DecimalMoney.fromString(payment.usdEquivalent);
+        if (usdEq.greaterThan(ownerBal)) {
+          return NextResponse.json(
+            { error: "Insufficient balance to settle this payment." },
+            { status: 400 }
+          );
+        }
+        ownerAcc.operatingBalanceUsd = ownerBal.subtract(usdEq).toFixed(2);
+        syncLegacyAtlasBalance(db, ownerAcc);
+
         payment.status = "COMPLETED";
         payment.submittedAt = nowIso;
         payment.completedAt = nowIso;
@@ -470,13 +799,11 @@ export async function POST(req: NextRequest) {
         );
 
         if (payment.settlementRail === "XRPL_BRIDGE") {
-          const xrpUnits = DecimalMoney.fromString(
-            payment.usdEquivalent
-          ).multiplyByRate((1 / 2.45).toFixed(8));
+          const xrpUnits = usdEq.multiplyByRate((1 / 2.45).toFixed(8));
           const xrplRec = buildXrplSettlementRecord({
-            walletId: db.wallets[0].id,
+            walletId: ownerAcc.id,
             network: db.xrplNetworkMode,
-            sourceAddress: db.wallets[0].classicAddress,
+            sourceAddress: ownerAcc.wallet.classicAddress,
             destinationAddress:
               beneficiary?.xrplDestinationAddr ||
               "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe",
@@ -506,15 +833,25 @@ export async function POST(req: NextRequest) {
           }
         }
 
+        const spreadBps = getProfitableSpreadBps(
+          payment.sourceCurrency,
+          payment.destinationCurrency,
+          true,
+          db.spreadOverridesBps
+        );
+        const spreadRevenueUsd = usdEq.multiplyByBps(spreadBps).toFixed(2);
+
         const txRecord: TransactionLedgerRecord = {
           id: `tx_${Date.now()}`,
           transactionReference: `TXN-AS-${payment.paymentReference.replace("PAY-", "")}`,
           direction: "SENT",
+          ownerUserId: ownerAcc.id,
+          customerPayTag: ownerAcc.payTag,
           paymentId: payment.id,
           paymentReference: payment.paymentReference,
           companyId: db.company.id,
           beneficiaryId: payment.beneficiaryId,
-          senderName: db.company.legalName,
+          senderName: ownerAcc.companyName || ownerAcc.fullName,
           recipientName: payment.beneficiaryName,
           recipientCountry: payment.beneficiaryCountry,
           recipientCategory: payment.beneficiaryCategory,
@@ -529,6 +866,8 @@ export async function POST(req: NextRequest) {
           usdEquivalent: payment.usdEquivalent,
           exchangeRate: payment.exchangeRate,
           feeAmountUsd: payment.totalFeeUsd,
+          spreadBps,
+          spreadRevenueUsd,
           settlementRail: payment.settlementRail,
           status: "COMPLETED",
           executionClassification: payment.executionClassification,
@@ -547,50 +886,8 @@ export async function POST(req: NextRequest) {
         action: `PAYMENT_${decision}`,
         entityType: "PAYMENT",
         entityId: payment.id,
-        summary: `${perm.user.fullName} (${perm.user.role}) ${decision} ${payment.paymentReference} (${payment.destinationCurrency} ${payment.destinationAmount} to ${payment.beneficiaryName}).`,
-      });
-
-      saveDatabase(db);
-      return NextResponse.json({ ok: true, payment });
-    }
-
-    if (action === "COMPLETE_PENDING_SETTLEMENT") {
-      const payment = db.payments.find((p) => p.id === body.paymentId);
-      if (!payment) {
-        return NextResponse.json(
-          { error: "Payment not found." },
-          { status: 404 }
-        );
-      }
-      const nowIso = new Date().toISOString();
-      payment.status = "COMPLETED";
-      payment.completedAt = nowIso;
-      payment.settlementDurationSec = 26;
-      payment.externalBankRef = `PIX-BACEN-${Date.now().toString().slice(-6)}`;
-      payment.executionClassification = "SIMULATED_PAYMENT";
-
-      if (payment.invoiceId) {
-        const inv = db.invoices.find((i) => i.id === payment.invoiceId);
-        if (inv) {
-          inv.status = "PAID";
-          inv.matchedPaymentId = payment.id;
-        }
-      }
-
-      const existingTx = db.transactions.find(
-        (t) => t.paymentId === payment.id
-      );
-      if (existingTx) {
-        existingTx.status = "COMPLETED";
-        existingTx.settledAt = nowIso;
-        existingTx.externalBankRef = payment.externalBankRef;
-      }
-
-      appendAuditLog(db, {
-        action: "PENDING_SETTLEMENT_CONFIRMED",
-        entityType: "PAYMENT",
-        entityId: payment.id,
-        summary: `Partner off-ramp confirmation received for ${payment.paymentReference} (${payment.externalBankRef}). Reconciled invoice ${payment.invoiceNumber || "N/A"}.`,
+        summary: `${account.fullName} (${account.payTag}) ${decision} ${payment.paymentReference}.`,
+        actor,
       });
 
       saveDatabase(db);
@@ -598,16 +895,6 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "CREATE_BENEFICIARY") {
-      const perm = checkActiveUserPermission(db, "canManageSuppliers");
-      if (!perm.allowed) {
-        return NextResponse.json(
-          {
-            error: `Access Denied: Role '${perm.user.role}' cannot add or modify supplier records.`,
-          },
-          { status: 403 }
-        );
-      }
-
       if (
         body.xrplDestinationAddr &&
         !isValidXrplClassicAddress(body.xrplDestinationAddr)
@@ -624,16 +911,17 @@ export async function POST(req: NextRequest) {
       const newBen: BeneficiaryRecord = {
         id: `ben_${Date.now()}`,
         companyId: db.company.id,
+        ownerUserId: account.tenantType === "ADMIN" ? null : account.id,
         legalName: body.legalName,
         tradingName: body.tradingName || body.legalName,
-        countryCode: body.countryCode || "AE",
-        countryName: body.countryName || "United Arab Emirates",
-        city: body.city || "Dubai",
-        airportIcao: (body.airportIcao || "OMDB").toUpperCase(),
+        countryCode: body.countryCode || "BS",
+        countryName: body.countryName || "Bahamas",
+        city: body.city || "Nassau",
+        airportIcao: (body.airportIcao || "MYNN").toUpperCase(),
         category: (body.category || "FUEL_SUPPLIER") as AviationCategory,
-        defaultCurrency: body.defaultCurrency || "AED",
-        ibanOrAccount: body.ibanOrAccount || "AE0703300000123456789",
-        swiftBic: (body.swiftBic || "EBILAEADXXX").toUpperCase(),
+        defaultCurrency: body.defaultCurrency || "BSD",
+        ibanOrAccount: body.ibanOrAccount || "BS0703300000123456789",
+        swiftBic: (body.swiftBic || "EBILBSNSXXX").toUpperCase(),
         bankName: body.bankName || "International Aviation Bank",
         xrplDestinationAddr: body.xrplDestinationAddr || undefined,
         xrplDestinationTag: body.xrplDestinationTag
@@ -650,7 +938,7 @@ export async function POST(req: NextRequest) {
           faaEasaCertNumber: body.faaEasaCertNumber || undefined,
           iataFuelCode: body.iataFuelCode || undefined,
           groundHandlingStations: [
-            (body.airportIcao || "OMDB").toUpperCase(),
+            (body.airportIcao || "MYNN").toUpperCase(),
           ],
           paymentTermsDays: Number(body.paymentTermsDays || 30),
           preferredSettlementRail: "XRPL_BRIDGE",
@@ -666,23 +954,17 @@ export async function POST(req: NextRequest) {
         action: "SUPPLIER_BENEFICIARY_ADDED",
         entityType: "BENEFICIARY",
         entityId: newBen.id,
-        summary: `Added verified aviation beneficiary ${newBen.tradingName} (${newBen.airportIcao}, ${newBen.countryName}) with OFAC/EU sanctions clearance.`,
+        summary: `${account.payTag} added aviation contact ${newBen.tradingName} (${newBen.airportIcao}, ${newBen.countryName}).`,
+        actor,
       });
       saveDatabase(db);
       return NextResponse.json({ ok: true, beneficiary: newBen });
     }
 
     if (action === "CREATE_INVOICE") {
-      const perm = checkActiveUserPermission(db, "canCreateInvoice");
-      if (!perm.allowed) {
-        return NextResponse.json(
-          {
-            error: `Access Denied: Role '${perm.user.role}' cannot create or upload invoices.`,
-          },
-          { status: 403 }
-        );
+      if (account.tenantType !== "ADMIN") {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
-
       const beneficiary = db.beneficiaries.find(
         (b) => b.id === body.beneficiaryId
       );
@@ -696,13 +978,16 @@ export async function POST(req: NextRequest) {
       const rawItems = Array.isArray(body.lineItems) ? body.lineItems : [];
       let subtotal = DecimalMoney.zero();
       const computedLineItems: InvoiceLineItemRecord[] = rawItems.map(
-        (item: {
-          description: string;
-          skuOrPartNum?: string;
-          quantity: string | number;
-          unit: string;
-          unitPrice: string | number;
-        }, idx: number) => {
+        (
+          item: {
+            description: string;
+            skuOrPartNum?: string;
+            quantity: string | number;
+            unit: string;
+            unitPrice: string | number;
+          },
+          idx: number
+        ) => {
           const unitPriceMoney = DecimalMoney.fromString(item.unitPrice || "0");
           const lineTotalMoney = unitPriceMoney.multiplyByQuantity(
             item.quantity || "1"
@@ -775,172 +1060,51 @@ export async function POST(req: NextRequest) {
         action: "INVOICE_CREATED",
         entityType: "INVOICE",
         entityId: newInvoice.id,
-        summary: `Registered supplier invoice ${newInvoice.invoiceNumber} (${newInvoice.currency} ${newInvoice.totalAmount}) from ${beneficiary.tradingName}.`,
+        summary: `Registered supplier invoice ${newInvoice.invoiceNumber}.`,
+        actor,
       });
       saveDatabase(db);
       return NextResponse.json({ ok: true, invoice: newInvoice });
     }
 
-    if (action === "UPDATE_COMPANY_SETTINGS") {
-      const perm = checkActiveUserPermission(db, "canManageUsers");
-      if (!perm.allowed) {
-        return NextResponse.json(
-          {
-            error: `Access Denied: Only Administrators can modify company governance settings.`,
-          },
-          { status: 403 }
-        );
-      }
-
-      if (body.legalName) db.company.legalName = body.legalName;
-      if (body.primaryHubAirport)
-        db.company.primaryHubAirport = body.primaryHubAirport.toUpperCase();
-      if (body.dualControlThresholdUsd) {
-        db.company.dualControlThresholdUsd = DecimalMoney.fromString(
-          body.dualControlThresholdUsd
-        ).toFixed(2);
-      }
-      if (typeof body.requireDualApprovalOnXrpl === "boolean") {
-        db.company.requireDualApprovalOnXrpl = body.requireDualApprovalOnXrpl;
-      }
-
-      appendAuditLog(db, {
-        action: "COMPANY_GOVERNANCE_UPDATED",
-        entityType: "SETTINGS",
-        entityId: db.company.id,
-        summary: `Updated company profile & approval governance (Dual-Control Threshold: $${db.company.dualControlThresholdUsd} USD).`,
-      });
-      saveDatabase(db);
-      return NextResponse.json({ ok: true, company: db.company });
-    }
-
-    if (action === "RECEIVE_PAYMENT") {
-      const senderName = String(body.senderName || "").trim();
-      if (!senderName) {
-        return NextResponse.json(
-          { error: "Sender company or partner name is required." },
-          { status: 400 }
-        );
-      }
-
-      const amountMoney = DecimalMoney.fromString(String(body.amount || "0"));
-      if (!amountMoney.greaterThan(DecimalMoney.zero())) {
-        return NextResponse.json(
-          { error: "Amount must be greater than zero." },
-          { status: 400 }
-        );
-      }
-
-      const sourceCurrency = String(body.currency || "USD").toUpperCase();
-      const destinationCurrency = "USD";
-      const conv = convertCurrencyAmount(
-        amountMoney.toFixed(2),
-        sourceCurrency,
-        destinationCurrency
-      );
-
-      const settlementRail = (body.settlementRail ||
-        "XRPL_BRIDGE") as SettlementRail;
-      const nowIso = new Date().toISOString();
-      const rcvRef = `RCV-2026-${Math.floor(88200 + Math.random() * 9999)}`;
-      const txId = `tx_in_${Date.now()}`;
-
-      let xrplRecord = undefined;
-      let executionClassification: ExecutionClassification =
-        "COMPLETED_EXTERNAL_FIAT_SETTLEMENT";
-      if (settlementRail === "XRPL_BRIDGE") {
-        const xrpUnits = DecimalMoney.fromString(
-          conv.usdEquivalent
-        ).multiplyByRate((1 / 2.45).toFixed(8));
-        xrplRecord = buildXrplSettlementRecord({
-          walletId: db.wallets[0].id,
-          network: db.xrplNetworkMode,
-          sourceAddress: "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe",
-          destinationAddress: db.wallets[0].classicAddress,
-          xrpAmountDecimal: xrpUnits.toFixed(6),
-          deliveredCurrency: destinationCurrency,
-          deliveredValue: conv.convertedAmount,
-          paymentReference: rcvRef,
-          invoiceNumber: body.invoiceNumber || undefined,
-          aircraftTailNumber: body.aircraftTailNumber || undefined,
-          airportIcao: (body.airportIcao || db.company.primaryHubAirport).toUpperCase(),
-        });
-        executionClassification = xrplRecord.executionClassification;
-      }
-
-      const txRecord: TransactionLedgerRecord = {
-        id: txId,
-        transactionReference: `TXN-AS-${rcvRef.replace("RCV-", "")}`,
-        direction: "RECEIVED",
-        paymentId: `pay_in_${Date.now()}`,
-        paymentReference: rcvRef,
-        companyId: db.company.id,
-        beneficiaryId: body.beneficiaryId || "external_sender",
-        senderName,
-        recipientName: db.company.legalName,
-        recipientCountry: "United States",
-        recipientCategory: (body.senderCategory ||
-          "COMMERCIAL_AIRLINE") as AviationCategory,
-        airportIcao: (
-          body.airportIcao || db.company.primaryHubAirport
-        ).toUpperCase(),
-        aircraftTailNumber: body.aircraftTailNumber || undefined,
-        invoiceNumber: body.invoiceNumber || undefined,
-        memoText:
-          body.memoText ||
-          `Inbound aviation payment received from ${senderName}`,
-        sourceCurrency,
-        sourceAmount: amountMoney.toFixed(2),
-        destinationCurrency,
-        destinationAmount: conv.convertedAmount,
-        usdEquivalent: conv.usdEquivalent,
-        exchangeRate: conv.midRate,
-        feeAmountUsd: "0.00",
-        settlementRail,
-        status: "COMPLETED",
-        executionClassification,
-        settlementDurationSec: settlementRail === "XRPL_BRIDGE" ? 8 : 15,
-        externalBankRef: `INBOUND-${Date.now().toString().slice(-6)}`,
-        xrplTxHash: xrplRecord?.txHash ?? null,
-        simulationTraceId: xrplRecord?.simulationTraceId ?? null,
-        xrplRecord,
-        createdAt: nowIso,
-        settledAt: nowIso,
-      };
-
-      db.transactions.unshift(txRecord);
-
-      // Credit primary USD operating account balance
-      const usdAcc = db.treasuryAccounts.find((a) => a.currency === "USD");
-      if (usdAcc) {
-        const nextBal = DecimalMoney.fromString(usdAcc.availableBalance).add(
-          DecimalMoney.fromString(conv.usdEquivalent)
-        );
-        usdAcc.availableBalance = nextBal.toFixed(2);
-        usdAcc.usdEquivalent = nextBal.toFixed(2);
-        usdAcc.lastSyncedAt = nowIso;
-      }
-
-      appendAuditLog(db, {
-        action: "INBOUND_PAYMENT_RECEIVED",
-        entityType: "PAYMENT",
-        entityId: txRecord.id,
-        summary: `Received ${sourceCurrency} ${amountMoney.toFixed(2)} ($${conv.usdEquivalent} USD) from ${senderName} [${txRecord.transactionReference}].`,
-      });
-
-      saveDatabase(db);
-      return NextResponse.json({ ok: true, transaction: txRecord });
-    }
-
     if (action === "CREATE_PAYMENT_REQUEST") {
-      const payerName = String(body.payerName || "").trim();
-      const requesterName = String(
-        body.requesterName || db.company.legalName
-      ).trim();
-      const direction: PaymentRequestRecord["direction"] =
-        body.direction === "INBOUND_TO_US"
-          ? "INBOUND_TO_US"
-          : "OUTBOUND_FROM_US";
+      let payerName = String(body.payerName || "").trim();
+      let payerUserId: string | undefined = body.payerUserId
+        ? String(body.payerUserId)
+        : undefined;
+
+      if (payerUserId) {
+        const payerAcc = db.accounts.find(
+          (a) =>
+            a.id === payerUserId &&
+            a.tenantType === "CUSTOMER" &&
+            a.status === "ACTIVE"
+        );
+        if (!payerAcc) {
+          return NextResponse.json(
+            { error: "Selected AeroSettle payer was not found." },
+            { status: 404 }
+          );
+        }
+        if (payerAcc.id === account.id) {
+          return NextResponse.json(
+            { error: "Cannot request payment from your own profile." },
+            { status: 400 }
+          );
+        }
+        payerName = `${payerAcc.companyName} (${payerAcc.payTag})`;
+      } else if (payerName.startsWith("@")) {
+        const matched = db.accounts.find(
+          (a) =>
+            a.payTag.toLowerCase() === payerName.toLowerCase() &&
+            a.tenantType === "CUSTOMER" &&
+            a.status === "ACTIVE"
+        );
+        if (matched && matched.id !== account.id) {
+          payerUserId = matched.id;
+          payerName = `${matched.companyName} (${matched.payTag})`;
+        }
+      }
 
       if (!payerName) {
         return NextResponse.json(
@@ -966,14 +1130,18 @@ export async function POST(req: NextRequest) {
 
       const nowIso = new Date().toISOString();
       const reqRef = `REQ-2026-${Math.floor(4500 + Math.random() * 5400)}`;
+      const requesterLabel = `${account.companyName || account.fullName} (${account.payTag})`;
+
       const newRequest: PaymentRequestRecord = {
         id: `req_${Date.now()}`,
         requestReference: reqRef,
-        direction,
-        requesterName,
+        direction: payerUserId ? "INBOUND_TO_US" : "OUTBOUND_FROM_US",
+        requesterUserId: account.id,
+        payerUserId,
+        requesterName: requesterLabel,
         payerName,
         airportIcao: String(
-          body.airportIcao || db.company.primaryHubAirport || "KJFK"
+          body.airportIcao || account.homeAirportIcao || "KJFK"
         ).toUpperCase(),
         aircraftTailNumber: body.aircraftTailNumber || undefined,
         currency,
@@ -981,7 +1149,7 @@ export async function POST(req: NextRequest) {
         usdEquivalent: conv.usdEquivalent,
         memoText:
           String(body.memoText || "").trim() ||
-          `Payment request from ${requesterName}`,
+          `Payment request from ${requesterLabel}`,
         status: "PENDING_SENDER_APPROVAL",
         createdAt: nowIso,
       };
@@ -993,7 +1161,8 @@ export async function POST(req: NextRequest) {
         action: "PAYMENT_REQUEST_SENT_AWAITING_SENDER",
         entityType: "PAYMENT",
         entityId: newRequest.id,
-        summary: `Receiver ${requesterName} sent ${reqRef} (${currency} ${amountMoney.toFixed(2)}) to sender ${payerName}. Awaiting sender approval.`,
+        summary: `${account.payTag} sent payment request ${reqRef} (${currency} ${amountMoney.toFixed(2)}) to ${payerName}.`,
+        actor,
       });
 
       saveDatabase(db);
@@ -1010,6 +1179,19 @@ export async function POST(req: NextRequest) {
           { status: 404 }
         );
       }
+
+      const isAuthorized =
+        account.tenantType === "ADMIN" ||
+        (requestItem.payerUserId
+          ? requestItem.payerUserId === account.id
+          : requestItem.requesterUserId === account.id);
+      if (!isAuthorized) {
+        return NextResponse.json(
+          { error: "Forbidden: Only the designated sender can approve or decline this request." },
+          { status: 403 }
+        );
+      }
+
       if (requestItem.status !== "PENDING_SENDER_APPROVAL") {
         return NextResponse.json(
           { error: "This payment request has already been processed." },
@@ -1017,8 +1199,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const decision =
-        body.decision === "DECLINED" ? "DECLINED" : "APPROVED";
+      const decision = body.decision === "DECLINED" ? "DECLINED" : "APPROVED";
       const nowIso = new Date().toISOString();
 
       if (decision === "DECLINED") {
@@ -1028,14 +1209,13 @@ export async function POST(req: NextRequest) {
           action: "PAYMENT_REQUEST_DECLINED_BY_SENDER",
           entityType: "PAYMENT",
           entityId: requestItem.id,
-          summary: `Sender ${requestItem.payerName} declined payment request ${requestItem.requestReference}.`,
+          summary: `${account.payTag} declined payment request ${requestItem.requestReference}.`,
+          actor,
         });
         saveDatabase(db);
         return NextResponse.json({ ok: true, request: requestItem });
       }
 
-      // Sender approved! Settle with $0 transfer fee + profitable international FX spread
-      const isInboundToUs = requestItem.direction === "INBOUND_TO_US";
       const quote = generateModularPaymentQuote({
         sourceCurrency: "USD",
         destinationCurrency: requestItem.currency,
@@ -1045,40 +1225,52 @@ export async function POST(req: NextRequest) {
           requestItem.currency !== "USD" ||
           requestItem.airportIcao.startsWith("MY") ||
           !requestItem.airportIcao.startsWith("K"),
+        customSpreadsBps: db.spreadOverridesBps,
       });
 
-      const usdAcc = db.treasuryAccounts.find((a) => a.currency === "USD");
-      if (usdAcc && isInboundToUs) {
-        const curBal = DecimalMoney.fromString(usdAcc.availableBalance);
-        const amt = DecimalMoney.fromString(requestItem.usdEquivalent);
+      const amt = DecimalMoney.fromString(requestItem.usdEquivalent);
+      const isPayerPaying =
+        Boolean(requestItem.payerUserId) ||
+        requestItem.direction === "INBOUND_TO_US";
+
+      if (isPayerPaying) {
+        const curBal = DecimalMoney.fromString(account.operatingBalanceUsd);
         if (amt.greaterThan(curBal)) {
           return NextResponse.json(
             { error: "Insufficient balance to approve this payment request." },
             { status: 400 }
           );
         }
-        const nextBal = curBal.subtract(amt);
-        usdAcc.availableBalance = nextBal.toFixed(2);
-        usdAcc.usdEquivalent = nextBal.toFixed(2);
-        usdAcc.lastSyncedAt = nowIso;
-      } else if (usdAcc && !isInboundToUs) {
-        const curBal = DecimalMoney.fromString(usdAcc.availableBalance);
-        const amt = DecimalMoney.fromString(requestItem.usdEquivalent);
-        const nextBal = curBal.add(amt);
-        usdAcc.availableBalance = nextBal.toFixed(2);
-        usdAcc.usdEquivalent = nextBal.toFixed(2);
-        usdAcc.lastSyncedAt = nowIso;
+        account.operatingBalanceUsd = curBal.subtract(amt).toFixed(2);
+        syncLegacyAtlasBalance(db, account);
+      }
+
+      const requesterAcc = requestItem.requesterUserId
+        ? db.accounts.find((a) => a.id === requestItem.requesterUserId)
+        : undefined;
+
+      if (requesterAcc && requesterAcc.id !== account.id) {
+        const reqBal = DecimalMoney.fromString(requesterAcc.operatingBalanceUsd);
+        requesterAcc.operatingBalanceUsd = reqBal.add(amt).toFixed(2);
+        syncLegacyAtlasBalance(db, requesterAcc);
+      } else if (!isPayerPaying) {
+        const curBal = DecimalMoney.fromString(account.operatingBalanceUsd);
+        account.operatingBalanceUsd = curBal.add(amt).toFixed(2);
+        syncLegacyAtlasBalance(db, account);
       }
 
       const txRef = `TXN-AS-${requestItem.requestReference.replace("REQ-", "")}`;
-      const txRecord: TransactionLedgerRecord = {
+      const payerTx: TransactionLedgerRecord = {
         id: `tx_req_${Date.now()}`,
         transactionReference: txRef,
-        direction: isInboundToUs ? "SENT" : "RECEIVED",
+        direction: isPayerPaying ? "SENT" : "RECEIVED",
+        ownerUserId: account.id,
+        counterpartyUserId: requesterAcc?.id,
+        customerPayTag: account.payTag,
         paymentId: `pay_req_${Date.now()}`,
         paymentReference: requestItem.requestReference,
         companyId: db.company.id,
-        beneficiaryId: "payment_request",
+        beneficiaryId: requesterAcc?.id || "payment_request",
         senderName: requestItem.payerName,
         recipientName: requestItem.requesterName,
         recipientCountry: "Western Hemisphere",
@@ -1106,23 +1298,43 @@ export async function POST(req: NextRequest) {
         settledAt: nowIso,
       };
 
-      db.transactions.unshift(txRecord);
+      db.transactions.unshift(payerTx);
+
+      if (requesterAcc && requesterAcc.id !== account.id) {
+        const requesterTx: TransactionLedgerRecord = {
+          ...payerTx,
+          id: `tx_req_${Date.now()}_rcv`,
+          transactionReference: `${txRef}-RCV`,
+          direction: "RECEIVED",
+          ownerUserId: requesterAcc.id,
+          counterpartyUserId: account.id,
+          customerPayTag: requesterAcc.payTag,
+          spreadBps: 0,
+          spreadRevenueUsd: "0.00",
+        };
+        db.transactions.unshift(requesterTx);
+      }
+
       requestItem.status = "APPROVED_AND_PAID";
       requestItem.decidedAt = nowIso;
-      requestItem.matchedTransactionId = txRecord.id;
+      requestItem.matchedTransactionId = payerTx.id;
 
       appendAuditLog(db, {
         action: "PAYMENT_REQUEST_APPROVED_BY_SENDER",
         entityType: "PAYMENT",
         entityId: requestItem.id,
-        summary: `Sender ${requestItem.payerName} approved ${requestItem.requestReference} ($${requestItem.usdEquivalent} USD, $0 fee, spread ${quote.corridorSpreadBps} bps / $${quote.spreadRevenueUsd}).`,
+        summary: `${account.payTag} approved ${requestItem.requestReference} ($${requestItem.usdEquivalent} USD).`,
+        actor,
       });
 
       saveDatabase(db);
+      const { spreadRevenueUsd: _sr, spreadBps: _sb, ...publicTx } = payerTx;
+      void _sr;
+      void _sb;
       return NextResponse.json({
         ok: true,
         request: requestItem,
-        transaction: txRecord,
+        transaction: account.tenantType === "CUSTOMER" ? publicTx : payerTx,
       });
     }
 

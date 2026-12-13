@@ -25,9 +25,21 @@ const server = http.createServer(async (req, res) => {
     const urlStr = `http://localhost:${PORT}${req.url || "/"}`;
     const parsedUrl = new URL(urlStr);
 
+    const reqHeaders = new Headers();
+    if (req.headers.cookie) {
+      reqHeaders.set("cookie", req.headers.cookie);
+    }
+    if (req.headers["content-type"]) {
+      reqHeaders.set("content-type", String(req.headers["content-type"]));
+    }
+
     if (parsedUrl.pathname === "/api/platform") {
       if (req.method === "GET") {
-        const nextRes = await getPlatform();
+        const nextReq = new NextRequest(urlStr, {
+          method: "GET",
+          headers: reqHeaders,
+        });
+        const nextRes = await getPlatform(nextReq);
         const body = await nextRes.text();
         res.writeHead(nextRes.status, {
           "Content-Type": "application/json; charset=utf-8",
@@ -37,10 +49,11 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === "POST") {
         const rawBody = await readRequestBody(req);
+        reqHeaders.set("content-type", "application/json");
         const nextReq = new NextRequest(urlStr, {
           method: "POST",
           body: rawBody,
-          headers: { "Content-Type": "application/json" },
+          headers: reqHeaders,
         });
         const nextRes = await postPlatform(nextReq);
         const body = await nextRes.text();
@@ -54,7 +67,10 @@ const server = http.createServer(async (req, res) => {
 
     if (parsedUrl.pathname === "/api/xrpl") {
       if (req.method === "GET") {
-        const nextReq = new NextRequest(urlStr, { method: "GET" });
+        const nextReq = new NextRequest(urlStr, {
+          method: "GET",
+          headers: reqHeaders,
+        });
         const nextRes = await getXrpl(nextReq);
         const body = await nextRes.text();
         res.writeHead(nextRes.status, {
@@ -65,10 +81,11 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === "POST") {
         const rawBody = await readRequestBody(req);
+        reqHeaders.set("content-type", "application/json");
         const nextReq = new NextRequest(urlStr, {
           method: "POST",
           body: rawBody,
-          headers: { "Content-Type": "application/json" },
+          headers: reqHeaders,
         });
         const nextRes = await postXrpl(nextReq);
         const body = await nextRes.text();

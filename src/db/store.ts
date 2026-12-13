@@ -3,6 +3,8 @@ import path from "path";
 import os from "os";
 import crypto from "crypto";
 import { DecimalMoney } from "@/lib/decimal";
+import { hashPassword } from "@/lib/password";
+import { deriveXrplWalletFromEntropy } from "@/lib/xrpl-wallet";
 import {
   AuditLogRecord,
   BeneficiaryRecord,
@@ -12,6 +14,7 @@ import {
   PaymentRecord,
   PaymentRequestRecord,
   RolePermissionRecord,
+  TenantAccountRecord,
   TransactionLedgerRecord,
   TreasuryAccountRecord,
   UserRecord,
@@ -22,6 +25,7 @@ import {
 import {
   convertCurrencyAmount,
   generateModularPaymentQuote,
+  getProfitableSpreadBps,
 } from "@/services/payment-rails";
 import { buildXrplSettlementRecord } from "@/services/xrpl-service";
 
@@ -30,6 +34,8 @@ export interface AeroSettleDatabaseState {
   activeUserId: string;
   xrplNetworkMode: XrplNetworkMode;
   company: CompanyRecord;
+  accounts: TenantAccountRecord[];
+  spreadOverridesBps: Record<string, number>;
   users: UserRecord[];
   rolePermissions: RolePermissionRecord[];
   beneficiaries: BeneficiaryRecord[];
@@ -64,6 +70,76 @@ function computeAuditHash(
     .digest("hex")
     .slice(0, 32)
     .toUpperCase();
+}
+
+function createSeedTenantAccounts(
+  network: XrplNetworkMode = "SIMULATION_SANDBOX",
+  atlasBalanceUsd: string = "7240000.00"
+): TenantAccountRecord[] {
+  const adminCreds = hashPassword("AeroAdmin2026!");
+  const adminWallet = deriveXrplWalletFromEntropy(
+    Buffer.from("102030405060708090A0B0C0D0E0F001", "hex")
+  );
+
+  const atlasCreds = hashPassword("AtlasAir2026!");
+  const atlasWallet = deriveXrplWalletFromEntropy(
+    Buffer.from("102030405060708090A0B0C0D0E0F002", "hex")
+  );
+
+  return [
+    {
+      id: "acc_admin_01",
+      tenantType: "ADMIN",
+      email: "admin@aerosettle.io",
+      passwordHash: adminCreds.hash,
+      passwordSalt: adminCreds.salt,
+      fullName: "Victoria Vance",
+      companyName: "AeroSettle Platform Operations",
+      payTag: "@aerosettle_admin",
+      aviationCategory: "COMMERCIAL_AIRLINE",
+      homeAirportIcao: "KJFK",
+      defaultCurrency: "USD",
+      status: "ACTIVE",
+      kybStatus: "VERIFIED",
+      operatingBalanceUsd: "0.00",
+      wallet: {
+        classicAddress: adminWallet.classicAddress,
+        publicKey: adminWallet.publicKey,
+        algorithm: "ed25519",
+        network,
+        seedBackupConfirmedAt: "2026-01-15T09:00:00Z",
+        createdAt: "2026-01-15T09:00:00Z",
+      },
+      createdAt: "2026-01-15T09:00:00Z",
+      lastLoginAt: "2026-11-05T18:10:00Z",
+    },
+    {
+      id: "acc_cust_atlas_01",
+      tenantType: "CUSTOMER",
+      email: "atlas@aerosettle.io",
+      passwordHash: atlasCreds.hash,
+      passwordSalt: atlasCreds.salt,
+      fullName: "Marcus Sterling",
+      companyName: "Atlas Global Airways Corporation",
+      payTag: "@atlasglobal",
+      aviationCategory: "COMMERCIAL_AIRLINE",
+      homeAirportIcao: "KJFK",
+      defaultCurrency: "USD",
+      status: "ACTIVE",
+      kybStatus: "VERIFIED",
+      operatingBalanceUsd: atlasBalanceUsd,
+      wallet: {
+        classicAddress: atlasWallet.classicAddress,
+        publicKey: atlasWallet.publicKey,
+        algorithm: "ed25519",
+        network,
+        seedBackupConfirmedAt: "2026-01-15T09:05:00Z",
+        createdAt: "2026-01-15T09:05:00Z",
+      },
+      createdAt: "2026-01-15T09:05:00Z",
+      lastLoginAt: "2026-11-05T17:42:00Z",
+    },
+  ];
 }
 
 export function createInitialSeedDatabase(): AeroSettleDatabaseState {
@@ -1223,40 +1299,58 @@ export function createInitialSeedDatabase(): AeroSettleDatabaseState {
 
   const transactions: TransactionLedgerRecord[] = payments
     .filter((p) => p.status === "COMPLETED" || p.status === "PENDING_SETTLEMENT")
-    .map((p, idx) => ({
-      id: `tx_led_${idx + 1}`,
-      transactionReference: `TXN-AS-${p.paymentReference.replace("PAY-", "")}`,
-      direction: "SENT" as const,
-      paymentId: p.id,
-      paymentReference: p.paymentReference,
-      companyId: p.companyId,
-      beneficiaryId: p.beneficiaryId,
-      senderName: company.legalName,
-      recipientName: p.beneficiaryName,
-      recipientCountry: p.beneficiaryCountry,
-      recipientCategory: p.beneficiaryCategory,
-      airportIcao: p.airportIcao || "KJFK",
-      aircraftTailNumber: p.aircraftTailNumber,
-      invoiceNumber: p.invoiceNumber,
-      memoText: p.memoText,
-      sourceCurrency: p.sourceCurrency,
-      sourceAmount: p.sourceAmount,
-      destinationCurrency: p.destinationCurrency,
-      destinationAmount: p.destinationAmount,
-      usdEquivalent: p.usdEquivalent,
-      exchangeRate: p.exchangeRate,
-      feeAmountUsd: p.totalFeeUsd,
-      settlementRail: p.settlementRail,
-      status: p.status,
-      executionClassification: p.executionClassification,
-      settlementDurationSec: p.settlementDurationSec || 24,
-      externalBankRef: p.externalBankRef,
-      xrplTxHash: p.xrplRecord?.txHash ?? null,
-      simulationTraceId: p.xrplRecord?.simulationTraceId ?? null,
-      xrplRecord: p.xrplRecord,
-      createdAt: p.submittedAt || p.createdAt,
-      settledAt: p.completedAt,
-    }));
+    .map((p, idx) => {
+      const spreadBps = getProfitableSpreadBps(
+        p.sourceCurrency,
+        p.destinationCurrency,
+        true
+      );
+      const spreadRevenueUsd = DecimalMoney.fromString(p.usdEquivalent)
+        .multiplyByBps(spreadBps)
+        .toFixed(2);
+      return {
+        id: `tx_led_${idx + 1}`,
+        transactionReference: `TXN-AS-${p.paymentReference.replace("PAY-", "")}`,
+        direction: "SENT" as const,
+        ownerUserId: "acc_cust_atlas_01",
+        customerPayTag: "@atlasglobal",
+        paymentId: p.id,
+        paymentReference: p.paymentReference,
+        companyId: p.companyId,
+        beneficiaryId: p.beneficiaryId,
+        senderName: company.legalName,
+        recipientName: p.beneficiaryName,
+        recipientCountry: p.beneficiaryCountry,
+        recipientCategory: p.beneficiaryCategory,
+        airportIcao: p.airportIcao || "KJFK",
+        aircraftTailNumber: p.aircraftTailNumber,
+        invoiceNumber: p.invoiceNumber,
+        memoText: p.memoText,
+        sourceCurrency: p.sourceCurrency,
+        sourceAmount: p.sourceAmount,
+        destinationCurrency: p.destinationCurrency,
+        destinationAmount: p.destinationAmount,
+        usdEquivalent: p.usdEquivalent,
+        exchangeRate: p.exchangeRate,
+        feeAmountUsd: "0.00",
+        spreadBps,
+        spreadRevenueUsd,
+        settlementRail: p.settlementRail,
+        status: p.status,
+        executionClassification: p.executionClassification,
+        settlementDurationSec: p.settlementDurationSec || 24,
+        externalBankRef: p.externalBankRef,
+        xrplTxHash: p.xrplRecord?.txHash ?? null,
+        simulationTraceId: p.xrplRecord?.simulationTraceId ?? null,
+        xrplRecord: p.xrplRecord,
+        createdAt: p.submittedAt || p.createdAt,
+        settledAt: p.completedAt,
+      };
+    });
+
+  payments.forEach((p) => {
+    p.ownerUserId = "acc_cust_atlas_01";
+  });
 
   // Seed incoming (received) aviation payment receipts
   transactions.unshift(
@@ -1571,6 +1665,7 @@ export function createInitialSeedDatabase(): AeroSettleDatabaseState {
       id: "req_bahamas_01",
       requestReference: "REQ-2026-4410",
       direction: "INBOUND_TO_US",
+      payerUserId: "acc_cust_atlas_01",
       requesterName: "Nassau Jet Aviation FBO (Bahamas)",
       payerName: company.legalName,
       airportIcao: "MYNN",
@@ -1584,11 +1679,15 @@ export function createInitialSeedDatabase(): AeroSettleDatabaseState {
     },
   ];
 
+  const accounts = createSeedTenantAccounts("SIMULATION_SANDBOX", "7240000.00");
+
   return {
     isDemoEnvironment: true,
     activeUserId: "usr_cfo_01",
     xrplNetworkMode: "SIMULATION_SANDBOX",
     company,
+    accounts,
+    spreadOverridesBps: {},
     users,
     rolePermissions,
     beneficiaries,
@@ -1603,20 +1702,81 @@ export function createInitialSeedDatabase(): AeroSettleDatabaseState {
   };
 }
 
+function migrateDatabaseState(
+  state: AeroSettleDatabaseState
+): AeroSettleDatabaseState {
+  let mutated = false;
+  if (!state.paymentRequests) {
+    state.paymentRequests = [];
+    mutated = true;
+  }
+  if (!state.spreadOverridesBps) {
+    state.spreadOverridesBps = {};
+    mutated = true;
+  }
+  if (!state.accounts || state.accounts.length === 0) {
+    const atlasBalance =
+      state.treasuryAccounts?.[0]?.availableBalance || "7240000.00";
+    state.accounts = createSeedTenantAccounts(
+      state.xrplNetworkMode || "SIMULATION_SANDBOX",
+      atlasBalance
+    );
+    mutated = true;
+  }
+  for (const p of state.payments || []) {
+    if (!p.ownerUserId) {
+      p.ownerUserId = "acc_cust_atlas_01";
+      mutated = true;
+    }
+  }
+  for (const tx of state.transactions || []) {
+    if (!tx.ownerUserId) {
+      tx.ownerUserId = "acc_cust_atlas_01";
+      tx.customerPayTag = tx.customerPayTag || "@atlasglobal";
+      mutated = true;
+    }
+    if (
+      tx.status === "COMPLETED" &&
+      tx.direction !== "RECEIVED" &&
+      tx.spreadRevenueUsd === undefined &&
+      tx.sourceCurrency !== tx.destinationCurrency
+    ) {
+      const bps = getProfitableSpreadBps(
+        tx.sourceCurrency,
+        tx.destinationCurrency,
+        true
+      );
+      tx.spreadBps = bps;
+      tx.spreadRevenueUsd = DecimalMoney.fromString(tx.usdEquivalent)
+        .multiplyByBps(bps)
+        .toFixed(2);
+      mutated = true;
+    }
+  }
+  for (const req of state.paymentRequests || []) {
+    if (!req.payerUserId && !req.requesterUserId) {
+      req.payerUserId = "acc_cust_atlas_01";
+      mutated = true;
+    }
+  }
+  if (mutated) {
+    saveDatabase(state);
+  }
+  return state;
+}
+
 export function loadDatabase(): AeroSettleDatabaseState {
   if (globalThis.__aerosettle_db) {
-    if (!globalThis.__aerosettle_db.paymentRequests) {
-      globalThis.__aerosettle_db.paymentRequests = [];
-    }
-    return globalThis.__aerosettle_db;
+    return migrateDatabaseState(globalThis.__aerosettle_db);
   }
 
   // 1. Try reading project file (local development)
   try {
     if (fs.existsSync(DB_FILE_PATH)) {
       const raw = fs.readFileSync(DB_FILE_PATH, "utf8");
-      const state = JSON.parse(raw) as AeroSettleDatabaseState;
-      if (!state.paymentRequests) state.paymentRequests = [];
+      const state = migrateDatabaseState(
+        JSON.parse(raw) as AeroSettleDatabaseState
+      );
       globalThis.__aerosettle_db = state;
       return state;
     }
@@ -1628,8 +1788,9 @@ export function loadDatabase(): AeroSettleDatabaseState {
   try {
     if (fs.existsSync(TMP_DB_PATH)) {
       const raw = fs.readFileSync(TMP_DB_PATH, "utf8");
-      const state = JSON.parse(raw) as AeroSettleDatabaseState;
-      if (!state.paymentRequests) state.paymentRequests = [];
+      const state = migrateDatabaseState(
+        JSON.parse(raw) as AeroSettleDatabaseState
+      );
       globalThis.__aerosettle_db = state;
       return state;
     }
@@ -1674,10 +1835,13 @@ export function appendAuditLog(
     entityId: string;
     summary: string;
     metadata?: Record<string, unknown>;
+    actor?: { id: string; fullName: string; role: UserRole };
   }
 ): AuditLogRecord {
   const activeUser =
-    state.users.find((u) => u.id === state.activeUserId) || state.users[0];
+    params.actor ||
+    state.users.find((u) => u.id === state.activeUserId) ||
+    state.users[0];
   const prevHash =
     state.auditLogs[0]?.integrityHash ||
     "GENESIS_AEROSETTLE_AUDIT_CHAIN_0000000000";

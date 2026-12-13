@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { DecimalMoney } from "@/lib/decimal";
+import { getSessionFromRequest } from "@/lib/auth";
 import { appendAuditLog, loadDatabase, saveDatabase } from "@/db/store";
 import { TransactionLedgerRecord } from "@/types/aerosettle";
 
@@ -20,7 +21,12 @@ function getCoinbaseConfig() {
   };
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const ctx = getSessionFromRequest(req);
+  if (!ctx) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   const cfg = getCoinbaseConfig();
   return NextResponse.json({
     provider: "Coinbase Business",
@@ -32,10 +38,19 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const ctx = getSessionFromRequest(req);
+    if (!ctx) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const body = await req.json();
     const { action } = body;
     const cfg = getCoinbaseConfig();
     const db = loadDatabase();
+    const account = db.accounts.find((a) => a.id === ctx.account.id);
+    if (!account) {
+      return NextResponse.json({ error: "Account not found." }, { status: 404 });
+    }
 
     if (action === "CREATE_CDP_SESSION") {
       const flow = body.flow === "SELL" ? "SELL" : "BUY";
@@ -57,11 +72,8 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      const walletAddress =
-        db.wallets?.[0]?.classicAddress ||
-        "rAtlasGlobalTreasury9921XRPkL8mN2";
+      const walletAddress = account.wallet.classicAddress;
 
-      // Coinbase Developer Platform (CDP) Onramp & Offramp hosted endpoints
       const baseHost =
         flow === "BUY"
           ? "https://pay.coinbase.com/buy/select-asset"
@@ -96,15 +108,9 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const usdAcc = db.treasuryAccounts.find((a) => a.currency === "USD");
-      if (!usdAcc) {
-        return NextResponse.json(
-          { error: "Primary USD account not found." },
-          { status: 404 }
-        );
-      }
-
-      const currentBalance = DecimalMoney.fromString(usdAcc.availableBalance);
+      const currentBalance = DecimalMoney.fromString(
+        account.operatingBalanceUsd
+      );
       if (flow === "WITHDRAW" && amountMoney.greaterThan(currentBalance)) {
         return NextResponse.json(
           {
@@ -125,26 +131,30 @@ export async function POST(req: NextRequest) {
         .replace(/\D/g, "")
         .slice(-4)
         .padStart(4, "0");
-      const speedLabel = String(
-        body.payoutSpeed || "Instant Bank Payout"
-      );
+      const speedLabel = String(body.payoutSpeed || "Instant Bank Payout");
 
       const updatedBalance = isDeposit
         ? currentBalance.add(amountMoney)
         : currentBalance.subtract(amountMoney);
 
-      usdAcc.availableBalance = updatedBalance.toFixed(2);
-      usdAcc.usdEquivalent = updatedBalance.toFixed(2);
-      usdAcc.lastSyncedAt = nowIso;
+      account.operatingBalanceUsd = updatedBalance.toFixed(2);
+      if (account.id === "acc_cust_atlas_01" && db.treasuryAccounts?.[0]) {
+        db.treasuryAccounts[0].availableBalance = updatedBalance.toFixed(2);
+        db.treasuryAccounts[0].usdEquivalent = updatedBalance.toFixed(2);
+        db.treasuryAccounts[0].lastSyncedAt = nowIso;
+      }
 
       const refPrefix = isDeposit ? "CB-IN" : "CB-OUT";
       const txRef = `TXN-CB-${randDigits}`;
       const payRef = `${refPrefix}-2026-${randDigits}`;
+      const entityLabel = account.companyName || account.fullName;
 
       const txRecord: TransactionLedgerRecord = {
         id: `tx_cb_${Date.now()}`,
         transactionReference: txRef,
         direction: isDeposit ? "RECEIVED" : "SENT",
+        ownerUserId: account.id,
+        customerPayTag: account.payTag,
         paymentId: `pay_cb_${Date.now()}`,
         paymentReference: payRef,
         companyId: db.company.id,
@@ -153,13 +163,13 @@ export async function POST(req: NextRequest) {
           : "coinbase_business_offramp",
         senderName: isDeposit
           ? `Coinbase Business (${paymentMethod})`
-          : db.company.legalName,
+          : entityLabel,
         recipientName: isDeposit
-          ? db.company.legalName
+          ? entityLabel
           : `${bankName} (•••• ${accountLast4})`,
         recipientCountry: "United States",
         recipientCategory: "AIRPORT_AUTHORITY",
-        airportIcao: db.company.primaryHubAirport || "KJFK",
+        airportIcao: account.homeAirportIcao || "KJFK",
         memoText: isDeposit
           ? `Coinbase Business Deposit into AeroSettle via ${paymentMethod}`
           : `Coinbase Business Cash Out to ${bankName} •••• ${accountLast4} (${speedLabel})`,
@@ -196,8 +206,16 @@ export async function POST(req: NextRequest) {
         entityType: "PAYMENT",
         entityId: txRecord.id,
         summary: isDeposit
-          ? `Coinbase Business deposit of $${amountMoney.toFixed(2)} USD via ${paymentMethod} credited to AeroSettle.`
-          : `Coinbase Business bank payout of $${amountMoney.toFixed(2)} USD sent to ${bankName} (•••• ${accountLast4}).`,
+          ? `${account.payTag} deposited $${amountMoney.toFixed(2)} USD via Coinbase Business (${paymentMethod}).`
+          : `${account.payTag} cashed out $${amountMoney.toFixed(2)} USD to ${bankName} (•••• ${accountLast4}).`,
+        actor: {
+          id: account.id,
+          fullName: account.fullName,
+          role:
+            account.tenantType === "ADMIN"
+              ? "ADMINISTRATOR"
+              : "FINANCE_OPERATOR",
+        },
       });
 
       saveDatabase(db);

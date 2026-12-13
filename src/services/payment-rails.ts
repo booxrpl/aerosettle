@@ -69,15 +69,22 @@ export const PROFITABLE_SPREAD_BPS: Record<string, number> = {
 export function getProfitableSpreadBps(
   sourceCurrency: string,
   destinationCurrency: string,
-  isInternationalOverride?: boolean
+  isInternationalOverride?: boolean,
+  customSpreadsBps?: Record<string, number>
 ): number {
+  const override =
+    customSpreadsBps &&
+    typeof customSpreadsBps[destinationCurrency] === "number"
+      ? customSpreadsBps[destinationCurrency]
+      : undefined;
+
   if (sourceCurrency === destinationCurrency && !isInternationalOverride) {
     return 0;
   }
   if (sourceCurrency === destinationCurrency && isInternationalOverride) {
-    return PROFITABLE_SPREAD_BPS[destinationCurrency] || 95;
+    return override ?? (PROFITABLE_SPREAD_BPS[destinationCurrency] || 95);
   }
-  return PROFITABLE_SPREAD_BPS[destinationCurrency] ?? 125;
+  return override ?? (PROFITABLE_SPREAD_BPS[destinationCurrency] ?? 125);
 }
 
 /**
@@ -388,6 +395,7 @@ export function generateModularPaymentQuote(params: {
   sourceAmount: string;
   settlementRail: SettlementRail;
   isInternational?: boolean;
+  customSpreadsBps?: Record<string, number>;
 }): CurrencyExchangeQuoteRecord {
   const {
     sourceCurrency,
@@ -395,6 +403,7 @@ export function generateModularPaymentQuote(params: {
     sourceAmount,
     settlementRail,
     isInternational,
+    customSpreadsBps,
   } = params;
 
   const corridor = AVIATION_SETTLEMENT_CORRIDORS.find(
@@ -410,10 +419,15 @@ export function generateModularPaymentQuote(params: {
   );
   const midRateNum = Number(baseConversion.midRate);
 
+  const hasCustomOverride =
+    customSpreadsBps &&
+    typeof customSpreadsBps[destinationCurrency] === "number";
+
   let spreadBps = getProfitableSpreadBps(
     sourceCurrency,
     destinationCurrency,
-    isInternational
+    isInternational,
+    customSpreadsBps
   );
   const networkFeeUsd = "0.00"; // $0 transfer fee to customer; ledger cost absorbed in spread
   const platformFeeUsd = "0.00"; // $0 transfer fee
@@ -430,7 +444,9 @@ export function generateModularPaymentQuote(params: {
 
   if (settlementRail === "XRPL_BRIDGE") {
     bridgeAsset = "XRP";
-    spreadBps = corridor?.xrplSpreadBps || spreadBps;
+    spreadBps = hasCustomOverride
+      ? spreadBps
+      : corridor?.xrplSpreadBps || spreadBps;
     estimatedTimeSec = corridor ? corridor.xrplEstimatedSec : 12;
     providerName =
       corridor?.liquidityProvider ||
@@ -440,7 +456,9 @@ export function generateModularPaymentQuote(params: {
     }
   } else if (settlementRail === "RLUSD_STABLECOIN") {
     bridgeAsset = "RLUSD";
-    spreadBps = corridor?.xrplSpreadBps || spreadBps;
+    spreadBps = hasCustomOverride
+      ? spreadBps
+      : corridor?.xrplSpreadBps || spreadBps;
     estimatedTimeSec = 10;
     providerName = "Ripple RLUSD Regulated Stablecoin Rail";
     if (corridor && !corridor.stablecoinSupported) {

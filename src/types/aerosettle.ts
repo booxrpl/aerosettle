@@ -1,3 +1,41 @@
+export type TenantType = "CUSTOMER" | "ADMIN";
+
+export type AccountStatus = "ACTIVE" | "SUSPENDED";
+
+export interface PublicXrplWalletMetadata {
+  classicAddress: string;
+  publicKey: string;
+  algorithm: "ed25519";
+  network: XrplNetworkMode;
+  seedBackupConfirmedAt: string | null;
+  createdAt: string;
+}
+
+export interface TenantAccountRecord {
+  id: string;
+  tenantType: TenantType;
+  email: string;
+  passwordHash: string;
+  passwordSalt: string;
+  fullName: string;
+  companyName: string;
+  payTag: string;
+  aviationCategory: AviationCategory;
+  homeAirportIcao: string;
+  defaultCurrency: string;
+  status: AccountStatus;
+  kybStatus: VerificationStatus;
+  operatingBalanceUsd: string;
+  wallet: PublicXrplWalletMetadata;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+export type PublicTenantAccountRecord = Omit<
+  TenantAccountRecord,
+  "passwordHash" | "passwordSalt"
+>;
+
 export type AviationCategory =
   | "COMMERCIAL_AIRLINE"
   | "PRIVATE_JET_OPERATOR"
@@ -127,6 +165,7 @@ export interface SupplierProfileRecord {
 export interface BeneficiaryRecord {
   id: string;
   companyId: string;
+  ownerUserId?: string | null;
   legalName: string;
   tradingName: string;
   countryCode: string;
@@ -263,6 +302,8 @@ export interface PaymentRecord {
   id: string;
   paymentReference: string;
   companyId: string;
+  ownerUserId?: string;
+  recipientUserId?: string;
   beneficiaryId: string;
   beneficiaryName: string;
   beneficiaryCountry: string;
@@ -301,6 +342,9 @@ export interface TransactionLedgerRecord {
   id: string;
   transactionReference: string;
   direction?: "SENT" | "RECEIVED";
+  ownerUserId?: string;
+  counterpartyUserId?: string;
+  customerPayTag?: string;
   paymentId: string;
   paymentReference: string;
   companyId: string;
@@ -414,6 +458,8 @@ export interface PaymentRequestRecord {
   id: string;
   requestReference: string;
   direction: "INBOUND_TO_US" | "OUTBOUND_FROM_US";
+  requesterUserId?: string;
+  payerUserId?: string;
   requesterName: string;
   payerName: string;
   airportIcao: string;
